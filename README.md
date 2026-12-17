@@ -86,6 +86,13 @@ warm; treat it as "cold connection", not a guaranteed cold filesystem cache).
 SLO targets on an i5-10300H-class machine: exact lookup <5 ms; full waterfall
 p95 <20 ms at 100k warm searchable nodes.
 
+Reference environment for all numbers in this README: VMware VM
+(AMD Ryzen 5 5600X presented as 4 vCPUs / 2 sockets × 2 cores, 7.7 GiB RAM,
+Kali GNU/Linux Rolling, Python 3.14). The i5-10300H (4C/8T) is the design
+target, not the measurement host — re-run the bench/session commands above
+on target hardware for sign-off figures (expect somewhat slower single-core
+latency and roughly half the %-of-system CPU on 8 threads).
+
 Reading-session CPU (retrieval only; LLM generation is GPU/BYOK):
 
 ```bash
