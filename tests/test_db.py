@@ -1,0 +1,96 @@
+from keyrag.db import DocumentInput, ExactKeyInput, KeyRAGDB, NodeInput
+
+
+def _doc(doc_id: str, body: str, *, summary: str = "Scheduling summary.") -> DocumentInput:
+    return DocumentInput(
+        doc_id=doc_id,
+        source_type="book",
+        title="Operating Systems",
+        nodes=[
+            NodeInput(
+                temp_id="root",
+                level=0,
+                order_index=0,
+                title="Operating Systems",
+                title_path="Operating Systems",
+                summary="Operating Systems",
+                searchable=False,
+            ),
+            NodeInput(
+                temp_id="leaf0",
+                parent_temp_id="root",
+                level=1,
+                order_index=1,
+                title="Scheduling",
+                title_path="Operating Systems > Scheduling",
+                summary=summary,
+                keys=["scheduling", "mlfq"],
+                full_text=body,
+                page_start=42,
+                page_end=42,
+                searchable=True,
+                exact_keys=[ExactKeyInput("CVE-2024-1234", "entity", 1.0)],
+            ),
+        ],
+    )
+
+
+def test_schema_and_fts_sync(tmp_path):
+    db = KeyRAGDB(tmp_path / "test.db")
+    try:
+        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        db.replace_document(_doc("osbook", "MLFQ scheduling references CVE-2024-1234 in detail."))
+        meta_hits = db.conn.execute(
+            "SELECT COUNT(*) FROM meta_fts WHERE meta_fts MATCH ?", ('"scheduling"',)
+        ).fetchone()[0]
+        body_hits = db.conn.execute(
+            "SELECT COUNT(*) FROM body_fts WHERE body_fts MATCH ?", ('"mlfq"',)
+        ).fetchone()[0]
+        assert meta_hits == 1
+        assert body_hits == 1
+        assert db.integrity_check()["meta_fts"] == "ok"
+        assert db.integrity_check()["body_fts"] == "ok"
+        stats = db.stats()
+        assert stats["documents"] == 1
+        assert stats["searchable_nodes"] == 1
+        assert stats["node_keys"] >= 2  # auto node_id + CVE
+    finally:
+        db.close()
+
+
+def test_replace_document_removes_stale_nodes(tmp_path):
+    db = KeyRAGDB(tmp_path / "replace.db")
+    try:
+        db.replace_document(_doc("osbook", "Oldtextonly appears here."))
+        db.replace_document(_doc("osbook", "Newtextonly appears here."))
+        old = db.conn.execute(
+            "SELECT COUNT(*) FROM body_fts WHERE body_fts MATCH ?", ('"oldtextonly"',)
+        ).fetchone()[0]
+        new = db.conn.execute(
+            "SELECT COUNT(*) FROM body_fts WHERE body_fts MATCH ?", ('"newtextonly"',)
+        ).fetchone()[0]
+        assert old == 0
+        assert new == 1
+        assert db.stats()["searchable_nodes"] == 1
+        version = db.conn.execute(
+            "SELECT version FROM documents WHERE doc_id = 'osbook'"
+        ).fetchone()[0]
+        assert version == 2
+    finally:
+        db.close()
+
+
+def test_parent_not_searchable(tmp_path):
+    db = KeyRAGDB(tmp_path / "parent.db")
+    try:
+        db.replace_document(_doc("osbook", "Leaf body about scheduling."))
+        searchable = db.conn.execute(
+            "SELECT COUNT(*) FROM nodes WHERE searchable = 1"
+        ).fetchone()[0]
+        parents = db.conn.execute(
+            "SELECT COUNT(*) FROM nodes WHERE searchable = 0"
+        ).fetchone()[0]
+        assert searchable == 1
+        assert parents == 1
+    finally:
+        db.close()

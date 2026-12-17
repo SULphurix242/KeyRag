@@ -1,0 +1,213 @@
+# KeyRAG
+
+Zero-neural hierarchical lexical retrieval for books, papers, and web pages.
+
+KeyRAG v1.1 is a Python-first prototype designed to run cool on a laptop CPU:
+
+- **No local LLM or embedding-model inference** during ingestion or search.
+- **SQLite (WAL) + FTS5** does all ranking in compiled code.
+- Search is a gated waterfall: exact keys → metadata BM25 → widened lexical
+  search (OR / prefix / trigram / body FTS) → Reciprocal Rank Fusion.
+- A GPU-hosted or BYOK LLM receives small, cited evidence packets only at
+  answer time. Search-only mode works with no LLM at all.
+
+## Quickstart
+
+```bash
+cd keyrag
+python -m pip install -e ".[pdf,fuzzy,dev]"   # pdf/fuzzy extras are optional
+python -m pytest -q
+python -m keyrag.bench --db bench.db --docs 20 --nodes-per-doc 50
+```
+
+```python
+from keyrag.db import KeyRAGDB
+from keyrag.ingest import ingest_file
+from keyrag.query import QueryEngine
+from keyrag.llm_bridge import LLMConfig, answer_question
+
+db = KeyRAGDB("data/keyrag.db")
+ingest_file(db, "paper.pdf", doc_id="paper1", source_type="paper", title="My Paper")
+
+engine = QueryEngine(db)
+result = engine.search("CVE-2024-1234 scheduling", top_k=5)
+for packet in result.packets:
+    print(packet.node_id, packet.title_path, packet.page_start)
+
+# BYOK / local OpenAI-compatible endpoint; key read from KEYRAG_LLM_API_KEY.
+answer = answer_question(
+    engine,
+    "What does the paper say about CVE-2024-1234?",
+    llm_config=LLMConfig(base_url="https://api.example.com/v1", model="your-model"),
+)
+print(answer.answer)
+print("citations:", answer.valid_citations)
+```
+
+## Architecture (v1.1)
+
+```text
+Ingest (per document, atomic replace):
+  PDF text layer / HTML / Markdown / TXT
+  -> hygiene (NFKC, dehyphenation, running-header stripping)
+  -> heading tree -> bounded leaf chunks (300-1200 chars)
+  -> extractive summaries + DF-distinctive keys + exact keys/aliases
+  -> SQLite: documents / nodes / node_keys / key_trigrams
+             meta_fts (keys+title+summary) / body_fts (full_text)
+
+Query (cheap -> expensive, early exits):
+  Tier 1 exact node_keys -> Tier 2 meta BM25 + coverage gate
+  -> Tier 3 widening (OR, prefix, trigram, body BM25, optional RapidFuzz)
+  -> RRF -> hash dedup -> parent cap -> token-capped packets
+  -> LLM (BYOK) with citation validation, or empty-hit short-circuit
+```
+
+Storage invariants:
+
+- Searchable rows are bounded leaf chunks; structural parents hold
+  titles/summaries/pointers without duplicating prose.
+- Both FTS5 tables are external-content and trigger-synced for searchable
+  rows only.
+- Re-ingesting a document replaces its nodes in one transaction.
+- `PRAGMA user_version` tracks schema migrations from day one.
+
+## Benchmark
+
+```bash
+python -m keyrag.bench --db bench.db --docs 100 --nodes-per-doc 100 --per-class 25
+python -m keyrag.bench --db bench.db --docs 1000 --nodes-per-doc 100 --cold --out bench-100k.json
+```
+
+Reports recall@5/MRR by query class (`exact_id`, `heading`, `body_phrase`,
+`typo`, `rephrase`), p50/p95 wall and CPU time, index size, and node counts.
+Cold mode uses a fresh DB connection per query (OS page cache may still be
+warm; treat it as "cold connection", not a guaranteed cold filesystem cache).
+
+SLO targets on an i5-10300H-class machine: exact lookup <5 ms; full waterfall
+p95 <20 ms at 100k warm searchable nodes.
+
+Reading-session CPU (retrieval only; LLM generation is GPU/BYOK):
+
+```bash
+python -m keyrag.session --db data/keyrag.db --queries golden/queries.json \
+    --think-seconds 2 --rounds 1
+```
+
+On the 3-material corpus (42 queries, 2 s think time): 0.11 s total CPU over
+an 84 s session (~0.03% of system capacity on a 4-logical-CPU host; idle
+probe 0.0002%). Per-query CPU mean 2.6 ms, max 9 ms.
+
+## Native port rule
+
+Keep Python + SQLite while SLOs hold. Port only a measured pure-Python
+hotspot (ingest key extraction / token-heavy loops / custom scoring) to a
+C++ nanobind extension when it reproducibly breaches the gates above and is
+expected to deliver >=2x on that stage with golden-set recall parity.
+SQLite/FTS5, PyMuPDF, and any future ONNX/OCR engines stay native/library
+components — they are not rewrite targets.
+
+## Status / limitations
+
+- PDF ingestion uses the embedded text layer first. Formula-like blocks
+  (math/symbol fonts, high symbol density, broken glyphs) are detected per
+  page and registered as pending crops in the `formulae` table (DB v2) —
+  detection only, no OCR cost at ingest. A provider (RapidLaTeXOCR /
+  UniMERNet-T ONNX capped at 4 threads, or an online math-OCR API) can later
+  recognize just those crops via `keyrag.formulae.process_pending_formulae`;
+  results are cached by region hash, indexed in `formula_fts` (LaTeX +
+  normalized plain text), and surfaced as a `formula` ranking source.
+  No provider is bundled: `UnavailableFormulaProvider` is the default.
+  Pages without a usable text layer are flagged via `extraction_quality`;
+  full-page OCR remains a future provider behind the seam in `keyrag/ingest.py`.
+- Heading detection for PDFs is heuristic (font size/bold/numbering).
+- Paraphrase recall is baseline-only in v1.1 by design. Two dense trials
+  are implemented behind golden-CLI flags but stay **off by default** after
+  measuring neutral-to-negative fusion effects on the real golden set:
+  potion-retrieval-32M static vectors (`--static-model-dir`, pure-NumPy
+  WordPiece + mean pooling verified against the reference ONNX graph;
+  rephrase 0.78→0.67 at weight 1.0, parity at 0.3–0.6) and Arctic Embed XS
+  int8 ONNX (`--arctic-model-dir`, own WordPiece implementation;
+  rephrase unchanged 7/9 at weight 0.5 with typo/body preserved). Neither
+  rescues the two remaining rephrase misses under scoped RRF fusion;
+  global-blend experiments showed the same ceiling once lexical
+  multi-source stacking is accounted for.
+
+## Offline formula OCR (optional)
+
+Pending formula crops can be recognized fully offline with RapidLaTeXOCR
+running as a sidecar in an isolated Python 3.12 venv (the package requires
+<3.13; KeyRAG core runs on 3.11+):
+
+```bash
+uv venv --python 3.12 ~/.local/share/keyrag/rapidlatex-venv
+uv pip install --python ~/.local/share/keyrag/rapidlatex-venv/bin/python \
+    rapid-latex-ocr requests pillow "tokenizers==0.21.4"
+# Models (~171 MB ONNX) download once on first use, then fully offline.
+```
+
+```python
+from keyrag.db import KeyRAGDB
+from keyrag.formulae import RapidLaTeXSidecarProvider, process_pending_formulae
+
+db = KeyRAGDB("data/keyrag.db")
+with RapidLaTeXSidecarProvider(
+    "~/.local/share/keyrag/rapidlatex-venv/bin/python",
+    cpuset="0-1",            # CPU cap: 2 logical CPUs
+) as provider:
+    stats = process_pending_formulae(
+        db, provider, doc_id="maths_textbook", page_no=14, limit=20
+    )
+print(stats)  # {considered, recognized, cached, failed}
+```
+
+CPU discipline: one persistent sidecar process (model init once), `taskset`
+pinning to the configured CPUs (default 2 logical CPUs ≈ ≤25% peak on a
+4-core/8-thread i5-10300H; use `"0-3"` for ≤50% peak at ~2× speed),
+`nice -n 10`, sequential strips, invoked only for viewed/queried pages —
+never as a whole-book batch. Strip splitting (blank-row projection) and
+item-number trimming happen inside the sidecar runner
+(`keyrag/_rapidlatex_runner.py`); confidence is mapped from the engine
+score as `exp(-score)` — treat low-confidence results as search tokens,
+not trusted evidence, and fall back to agent/manual transcription for
+those crops.
+
+## Native kernels (C++, optional)
+
+`keyrag/_native` (nanobind, source in `native/_native.cpp`) accelerates the
+measured pure-Python hotspots. Every native path has a pure-Python fallback
+with identical behavior; the module is simply absent if not built.
+
+Build either way (needs a C++ compiler):
+
+```bash
+python3 -m pip install nanobind
+bash native/build.sh          # direct g++ build into keyrag/
+# or: python3 -m pip install .   (setup.py builds the extension when
+#                                 nanobind + a compiler are available)
+```
+
+Converted kernels (measured on this corpus, 1,007 real chunks):
+
+| Kernel | Python | Native | Speedup |
+|---|---|---|---|
+| `term_counts` (distinctive-key DF counting) | 33.4 ms | 19.4 ms | ~1.7× |
+| WordPiece `tokenize_batch` (static encode) | 46.3 ms | 25.0 ms | ~1.9× |
+| `count_phrase` (phrase source) | 4.6 ms | 1.6 ms | ~2.9× |
+
+Identifier extraction deliberately stays Python: a C++ `std::regex`
+implementation measured 2.6× *slower* than Python's C `re` engine
+(280 ms vs 107 ms over the corpus) and was removed. SQLite FTS5/BM25,
+PyMuPDF, and ONNX inference were already native and are not rewritten.
+
+## Layout
+
+```text
+keyrag/
+  db.py          storage, migrations, FTS sync, atomic replace
+  ingest.py      hygiene, structure/chunking, DF keys, aliases, PDF/HTML/MD/TXT
+  formulae.py    formula-block detection, crop rendering, hash cache, OCR providers
+  query.py       exact-ID extraction, waterfall, RRF, context assembly
+  llm_bridge.py  evidence packets, BYOK chat client, citation validation
+  bench.py       synthetic corpus + recall/latency harness
+tests/
+```

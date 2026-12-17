@@ -1,0 +1,12 @@
+*.pdf
+build/
+*.egg-info/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.db
+*.so
+*.db-wal
+*.db-shm
+bench*.json
+data/

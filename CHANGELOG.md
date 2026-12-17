@@ -1,0 +1,25 @@
+# Changelog
+
+## 0.1.0 — 2026-12-17
+
+Initial public release candidate.
+
+- Zero-neural hierarchical retrieval over SQLite FTS5: exact-key tier,
+  metadata BM25 with coverage/margin gate, gated widening (OR, prefix,
+  trigram, body FTS, exact-phrase, optional fuzzy), RRF fusion,
+  parent/neighbor context expansion under a token budget.
+- TOC-first PDF ingestion (PyMuPDF) with font-heuristic fallback; HTML,
+  Markdown, and plain-text ingestion; DF-distinctive key extraction and
+  acronym/alias learning; atomic per-document replace; schema migrations.
+- Targeted formula fallback: math-font/symbol-density detection registers
+  pending crops (hash-cached); offline RapidLaTeX sidecar provider and
+  agent-vision import path share one `FormulaProvider` interface;
+  recognized LaTeX is indexed in `formula_fts`.
+- Optional static-vector (potion) and Arctic XS widening sources
+  (off by default after measured neutral/negative fusion results).
+- Optional C++ nanobind kernels (`term_counts`, WordPiece batch
+  tokenization, phrase counting) with pure-Python fallbacks.
+- BYOK/GPU LLM bridge with injection-safe evidence packets, empty-hit
+  short-circuit, and citation validation.
+- Golden-set evaluator and synthetic benchmark harness (100k-node SLOs);
+  reading-session CPU measurement.

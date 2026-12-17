@@ -1,0 +1,8 @@
+include LICENSE README.md CHANGELOG.md pyproject.toml setup.py
+recursive-include native *.cpp *.sh
+global-exclude *.pdf
+global-exclude *.db *.db-wal *.db-shm
+global-exclude *.so
+global-exclude *.npy
+prune data
+prune golden

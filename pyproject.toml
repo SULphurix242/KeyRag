@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77", "nanobind"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "keyrag"
+version = "0.1.0"
+description = "Zero-neural hierarchical lexical RAG (SQLite FTS5 waterfall) for books, papers, and web pages"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "KeyRAG contributors" }]
+keywords = ["rag", "retrieval", "bm25", "fts5", "sqlite", "documents", "ocr", "pdf"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Text Processing :: Indexing",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/SULphurix242/KeyRag"
+Repository = "https://github.com/SULphurix242/KeyRag"
+
+[project.optional-dependencies]
+pdf = ["PyMuPDF>=1.24"]
+fuzzy = ["rapidfuzz>=3"]
+static = ["numpy>=1.26"]
+arctic = ["numpy>=1.26", "onnxruntime>=1.20"]
+native = ["nanobind"]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+include = ["keyrag*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

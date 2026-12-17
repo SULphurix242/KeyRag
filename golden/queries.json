@@ -1,0 +1,798 @@
+[
+  {
+    "id": "bash_scripting:bash-variables:heading",
+    "doc_id": "bash_scripting",
+    "class": "heading",
+    "query": "Bash Variables",
+    "targets": [
+      "bash_scripting:000014",
+      "bash_scripting:000015"
+    ],
+    "section": "Bash Variables",
+    "notes": ""
+  },
+  {
+    "id": "bash_scripting:bash-variables:rephrase",
+    "doc_id": "bash_scripting",
+    "class": "rephrase",
+    "query": "how to store values and assign data in shell scripts",
+    "targets": [
+      "bash_scripting:000014",
+      "bash_scripting:000015"
+    ],
+    "section": "Bash Variables",
+    "notes": "handwritten paraphrase"
+  },
+  {
+    "id": "bash_scripting:bash-variables:exact_id",
+    "doc_id": "bash_scripting",
+    "class": "exact_id",
+    "query": "$greeting $",
+    "targets": [
+      "bash_scripting:000015"
+    ],
+    "section": "Bash Variables",
+    "notes": "rarest indexed key in section"
+  },
+  {
+    "id": "bash_scripting:bash-variables:body_phrase",
+    "doc_id": "bash_scripting",
+    "class": "body_phrase",
+    "query": "name DevDojo greeting Hello",
+    "targets": [
+      "bash_scripting:000015"
+    ],
+    "section": "Bash Variables",
+    "notes": "mid-body phrase, not in title"
+  },
+  {
+    "id": "bash_scripting:bash-variables:typo",
+    "doc_id": "bash_scripting",
+    "class": "typo",
+    "query": "necesarily",
+    "targets": [
+      "bash_scripting:000015"
+    ],
+    "section": "Bash Variables",
+    "notes": "one-letter deletion of rare long word"
+  },
+  {
+    "id": "bash_scripting:bash-loops:heading",
+    "doc_id": "bash_scripting",
+    "class": "heading",
+    "query": "Bash Loops",
+    "targets": [
+      "bash_scripting:000036",
+      "bash_scripting:000037",
+      "bash_scripting:000038",
+      "bash_scripting:000039",
+      "bash_scripting:000040"
+    ],
+    "section": "Bash Loops",
+    "notes": ""
+  },
+  {
+    "id": "bash_scripting:bash-loops:rephrase",
+    "doc_id": "bash_scripting",
+    "class": "rephrase",
+    "query": "using for and while to repeat commands in bash",
+    "targets": [
+      "bash_scripting:000036",
+      "bash_scripting:000037",
+      "bash_scripting:000038",
+      "bash_scripting:000039",
+      "bash_scripting:000040"
+    ],
+    "section": "Bash Loops",
+    "notes": "handwritten paraphrase"
+  },
+  {
+    "id": "bash_scripting:bash-loops:exact_id",
+    "doc_id": "bash_scripting",
+    "class": "exact_id",
+    "query": "$count -gt 10 ]\ndo\n    echo $",
+    "targets": [
+      "bash_scripting:000039"
+    ],
+    "section": "Bash Loops",
+    "notes": "rarest indexed key in section"
+  },
+  {
+    "id": "bash_scripting:bash-loops:body_phrase",
+    "doc_id": "bash_scripting",
+    "class": "body_phrase",
+    "query": "Please enter valid name",
+    "targets": [
+      "bash_scripting:000038"
+    ],
+    "section": "Bash Loops",
+    "notes": "mid-body phrase, not in title"
+  },
+  {
+    "id": "bash_scripting:bash-loops:typo",
+    "doc_id": "bash_scripting",
+    "class": "typo",
+    "query": "struture",
+    "targets": [
+      "bash_scripting:000011",
+      "bash_scripting:000032",
+      "bash_scripting:000037",
+      "bash_scripting:000038",
+      "bash_scripting:000039",
+      "bash_scripting:000041",
+      "bash_scripting:000060"
+    ],
+    "section": "Bash Loops",
+    "notes": "one-letter deletion of rare long word"
+  },
+  {
+    "id": "bash_scripting:bash-hello-world:heading",
+    "doc_id": "bash_scripting",
+    "class": "heading",
+    "query": "Bash Hello World",
+    "targets": [
+      "bash_scripting:000012"
+    ],
+    "section": "Bash Hello World",
+    "notes": ""
+  },
+  {
+    "id": "bash_scripting:bash-hello-world:rephrase",
+    "doc_id": "bash_scripting",
+    "class": "rephrase",
+    "query": "writing your first bash program and printing output",
+    "targets": [
+      "bash_scripting:000012"
+    ],
+    "section": "Bash Hello World",
+    "notes": "handwritten paraphrase"
+  },
+  {
+    "id": "bash_scripting:bash-hello-world:exact_id",
+    "doc_id": "bash_scripting",
+    "class": "exact_id",
+    "query": "bash_scripting:000012",
+    "targets": [
+      "bash_scripting:000012"
+    ],
+    "section": "Bash Hello World",
+    "notes": "rarest indexed key in section"
+  },
+  {
+    "id": "bash_scripting:bash-hello-world:body_phrase",
+    "doc_id": "bash_scripting",
+    "class": "body_phrase",
+    "query": "see Hello World message",
+    "targets": [
+      "bash_scripting:000012"
+    ],
+    "section": "Bash Hello World",
+    "notes": "mid-body phrase, not in title"
+  },
+  {
+    "id": "bash_scripting:bash-hello-world:typo",
+    "doc_id": "bash_scripting",
+    "class": "typo",
+    "query": "togeher",
+    "targets": [
+      "bash_scripting:000005",
+      "bash_scripting:000012",
+      "bash_scripting:000055",
+      "bash_scripting:000094"
+    ],
+    "section": "Bash Hello World",
+    "notes": "one-letter deletion of rare long word"
+  },
+  {
+    "id": "quantum_parallelism:5-1-quantum-fourier-transform:heading",
+    "doc_id": "quantum_parallelism",
+    "class": "heading",
+    "query": "5.1 Quantum Fourier Transform",
+    "targets": [
+      "quantum_parallelism:000057",
+      "quantum_parallelism:000058",
+      "quantum_parallelism:000059",
+      "quantum_parallelism:000060",
+      "quantum_parallelism:000061",
+      "quantum_parallelism:000062",
+      "quantum_parallelism:000063",
+      "quantum_parallelism:000064",
+      "quantum_parallelism:000065",
+      "quantum_parallelism:000066"
+    ],
+    "section": "5.1 Quantum Fourier Transform",
+    "notes": ""
+  },
+  {
+    "id": "quantum_parallelism:5-1-quantum-fourier-transform:rephrase",
+    "doc_id": "quantum_parallelism",
+    "class": "rephrase",
+    "query": "quantum algorithm using the discrete Fourier transform on qubits",
+    "targets": [
+      "quantum_parallelism:000057",
+      "quantum_parallelism:000058",
+      "quantum_parallelism:000059",
+      "quantum_parallelism:000060",
+      "quantum_parallelism:000061",
+      "quantum_parallelism:000062",
+      "quantum_parallelism:000063",
+      "quantum_parallelism:000064",
+      "quantum_parallelism:000065",
+      "quantum_parallelism:000066"
+    ],
+    "section": "5.1 Quantum Fourier Transform",
+    "notes": "handwritten paraphrase"
+  },
+  {
+    "id": "quantum_parallelism:5-1-quantum-fourier-transform:exact_id",
+    "doc_id": "quantum_parallelism",
+    "class": "exact_id",
+    "query": "constant",
+    "targets": [
+      "quantum_parallelism:000064",
+      "quantum_parallelism:000079"
+    ],
+    "section": "5.1 Quantum Fourier Transform",
+    "notes": "rarest indexed key in section"
+  },
+  {
+    "id": "quantum_parallelism:5-1-quantum-fourier-transform:body_phrase",
+    "doc_id": "quantum_parallelism",
+    "class": "body_phrase",
+    "query": "full anti clockwise rotations",
+    "targets": [
+      "quantum_parallelism:000062"
+    ],
+    "section": "5.1 Quantum Fourier Transform",
+    "notes": "mid-body phrase, not in title"
+  },
+  {
+    "id": "quantum_parallelism:5-1-quantum-fourier-transform:typo",
+    "doc_id": "quantum_parallelism",
+    "class": "typo",
+    "query": "succesion",
+    "targets": [
+      "quantum_parallelism:000062"
+    ],
+    "section": "5.1 Quantum Fourier Transform",
+    "notes": "one-letter deletion of rare long word"
+  },
+  {
+    "id": "quantum_parallelism:6-1-reconsidering-amdahl-s-law-for-quantum-computing:heading",
+    "doc_id": "quantum_parallelism",
+    "class": "heading",
+    "query": "6.1 Reconsidering Amdahl's Law for Quantum Computing",
+    "targets": [
+      "quantum_parallelism:000078",
+      "quantum_parallelism:000079",
+      "quantum_parallelism:000080",
+      "quantum_parallelism:000081"
+    ],
+    "section": "6.1 Reconsidering Amdahl's Law for Quantum Computing",
+    "notes": ""
+  },
+  {
+    "id": "quantum_parallelism:6-1-reconsidering-amdahl-s-law-for-quantum-computing:rephrase",
+    "doc_id": "quantum_parallelism",
+    "class": "rephrase",
+    "query": "classical limit on speedup from parallel processing",
+    "targets": [
+      "quantum_parallelism:000078",
+      "quantum_parallelism:000079",
+      "quantum_parallelism:000080",
+      "quantum_parallelism:000081"
+    ],
+    "section": "6.1 Reconsidering Amdahl's Law for Quantum Computing",
+    "notes": "handwritten paraphrase"
+  },
+  {
+    "id": "quantum_parallelism:6-1-reconsidering-amdahl-s-law-for-quantum-computing:exact_id",
+    "doc_id": "quantum_parallelism",
+    "class": "exact_id",
+    "query": "HHL",
+    "targets": [
+      "quantum_parallelism:000059",
+      "quantum_parallelism:000080"
+    ],
+    "section": "6.1 Reconsidering Amdahl's Law for Quantum Computing",
+    "notes": "rarest indexed key in section"
+  },
+  {
+    "id": "quantum_parallelism:6-1-reconsidering-amdahl-s-law-for-quantum-computing:body_phrase",
+    "doc_id": "quantum_parallelism",
+    "class": "body_phrase",
+    "query": "still holds serial portion",
+    "targets": [
+      "quantum_parallelism:000080"
+    ],
+    "section": "6.1 Reconsidering Amdahl's Law for Quantum Computing",
+    "notes": "mid-body phrase, not in title"
+  },
+  {
+    "id": "quantum_parallelism:6-1-reconsidering-amdahl-s-law-for-quantum-computing:typo",
+    "doc_id": "quantum_parallelism",
+    "class": "typo",
+    "query": "retreval",
+    "targets": [
+      "quantum_parallelism:000080"
+    ],
+    "section": "6.1 Reconsidering Amdahl's Law for Quantum Computing",
+    "notes": "one-letter deletion of rare long word"
+  },
+  {
+    "id": "quantum_parallelism:2-the-concept-of-quantum-parallelism:heading",
+    "doc_id": "quantum_parallelism",
+    "class": "heading",
+    "query": "2 The Concept of Quantum Parallelism",
+    "targets": [
+      "quantum_parallelism:000009",
+      "quantum_parallelism:000010",
+      "quantum_parallelism:000011",
+      "quantum_parallelism:000012",
+      "quantum_parallelism:000013",
+      "quantum_parallelism:000014",
+      "quantum_parallelism:000015",
+      "quantum_parallelism:000016",
+      "quantum_parallelism:000017",
+      "quantum_parallelism:000018",
+      "quantum_parallelism:000019",
+      "quantum_parallelism:000020",
+      "quantum_parallelism:000021",
+      "quantum_parallelism:000022",
+      "quantum_parallelism:000023",
+      "quantum_parallelism:000024",
+      "quantum_parallelism:000025",
+      "quantum_parallelism:000026",
+      "quantum_parallelism:000027",
+      "quantum_parallelism:000028",
+      "quantum_parallelism:000029",
+      "quantum_parallelism:000030",
+      "quantum_parallelism:000031",
+      "quantum_parallelism:000032",
+      "quantum_parallelism:000033",
+      "quantum_parallelism:000034",
+      "quantum_parallelism:000035",
+      "quantum_parallelism:000036"
+    ],
+    "section": "2 The Concept of Quantum Parallelism",
+    "notes": ""
+  },
+  {
+    "id": "quantum_parallelism:2-the-concept-of-quantum-parallelism:rephrase",
+    "doc_id": "quantum_parallelism",
+    "class": "rephrase",
+    "query": "multiple computational paths explored simultaneously by quantum systems",
+    "targets": [
+      "quantum_parallelism:000009",
+      "quantum_parallelism:000010",
+      "quantum_parallelism:000011",
+      "quantum_parallelism:000012",
+      "quantum_parallelism:000013",
+      "quantum_parallelism:000014",
+      "quantum_parallelism:000015",
+      "quantum_parallelism:000016",
+      "quantum_parallelism:000017",
+      "quantum_parallelism:000018",
+      "quantum_parallelism:000019",
+      "quantum_parallelism:000020",
+      "quantum_parallelism:000021",
+      "quantum_parallelism:000022",
+      "quantum_parallelism:000023",
+      "quantum_parallelism:000024",
+      "quantum_parallelism:000025",
+      "quantum_parallelism:000026",
+      "quantum_parallelism:000027",
+      "quantum_parallelism:000028",
+      "quantum_parallelism:000029",
+      "quantum_parallelism:000030",
+      "quantum_parallelism:000031",
+      "quantum_parallelism:000032",
+      "quantum_parallelism:000033",
+      "quantum_parallelism:000034",
+      "quantum_parallelism:000035",
+      "quantum_parallelism:000036"
+    ],
+    "section": "2 The Concept of Quantum Parallelism",
+    "notes": "handwritten paraphrase"
+  },
+  {
+    "id": "quantum_parallelism:2-the-concept-of-quantum-parallelism:exact_id",
+    "doc_id": "quantum_parallelism",
+    "class": "exact_id",
+    "query": "AB",
+    "targets": [
+      "quantum_parallelism:000015"
+    ],
+    "section": "2 The Concept of Quantum Parallelism",
+    "notes": "rarest indexed key in section"
+  },
+  {
+    "id": "quantum_parallelism:2-the-concept-of-quantum-parallelism:body_phrase",
+    "doc_id": "quantum_parallelism",
+    "class": "body_phrase",
+    "query": "detect solutions among limited",
+    "targets": [
+      "quantum_parallelism:000022"
+    ],
+    "section": "2 The Concept of Quantum Parallelism",
+    "notes": "mid-body phrase, not in title"
+  },
+  {
+    "id": "quantum_parallelism:2-the-concept-of-quantum-parallelism:typo",
+    "doc_id": "quantum_parallelism",
+    "class": "typo",
+    "query": "influnces",
+    "targets": [
+      "quantum_parallelism:000022",
+      "quantum_parallelism:000075"
+    ],
+    "section": "2 The Concept of Quantum Parallelism",
+    "notes": "one-letter deletion of rare long word"
+  },
+  {
+    "id": "maths_textbook:1-2-leibnitz-s-theorem:heading",
+    "doc_id": "maths_textbook",
+    "class": "heading",
+    "query": "1.2 Leibnitz's Theorem",
+    "targets": [
+      "maths_textbook:000019",
+      "maths_textbook:000020",
+      "maths_textbook:000021",
+      "maths_textbook:000022",
+      "maths_textbook:000023",
+      "maths_textbook:000024",
+      "maths_textbook:000025",
+      "maths_textbook:000026",
+      "maths_textbook:000027",
+      "maths_textbook:000028",
+      "maths_textbook:000029",
+      "maths_textbook:000030",
+      "maths_textbook:000031",
+      "maths_textbook:000033",
+      "maths_textbook:000034",
+      "maths_textbook:000035",
+      "maths_textbook:000036",
+      "maths_textbook:000037",
+      "maths_textbook:000038",
+      "maths_textbook:000039",
+      "maths_textbook:000040",
+      "maths_textbook:000041",
+      "maths_textbook:000042",
+      "maths_textbook:000043",
+      "maths_textbook:000044",
+      "maths_textbook:000045",
+      "maths_textbook:000047",
+      "maths_textbook:000048",
+      "maths_textbook:000049",
+      "maths_textbook:000050"
+    ],
+    "section": "1.2 Leibnitz's Theorem",
+    "notes": ""
+  },
+  {
+    "id": "maths_textbook:1-2-leibnitz-s-theorem:rephrase",
+    "doc_id": "maths_textbook",
+    "class": "rephrase",
+    "query": "formula for the nth derivative of a product of two functions",
+    "targets": [
+      "maths_textbook:000019",
+      "maths_textbook:000020",
+      "maths_textbook:000021",
+      "maths_textbook:000022",
+      "maths_textbook:000023",
+      "maths_textbook:000024",
+      "maths_textbook:000025",
+      "maths_textbook:000026",
+      "maths_textbook:000027",
+      "maths_textbook:000028",
+      "maths_textbook:000029",
+      "maths_textbook:000030",
+      "maths_textbook:000031",
+      "maths_textbook:000033",
+      "maths_textbook:000034",
+      "maths_textbook:000035",
+      "maths_textbook:000036",
+      "maths_textbook:000037",
+      "maths_textbook:000038",
+      "maths_textbook:000039",
+      "maths_textbook:000040",
+      "maths_textbook:000041",
+      "maths_textbook:000042",
+      "maths_textbook:000043",
+      "maths_textbook:000044",
+      "maths_textbook:000045",
+      "maths_textbook:000047",
+      "maths_textbook:000048",
+      "maths_textbook:000049",
+      "maths_textbook:000050"
+    ],
+    "section": "1.2 Leibnitz's Theorem",
+    "notes": "handwritten paraphrase"
+  },
+  {
+    "id": "maths_textbook:1-2-leibnitz-s-theorem:exact_id",
+    "doc_id": "maths_textbook",
+    "class": "exact_id",
+    "query": "a2",
+    "targets": [
+      "maths_textbook:000008",
+      "maths_textbook:000045",
+      "maths_textbook:000151",
+      "maths_textbook:000153",
+      "maths_textbook:000155",
+      "maths_textbook:000168",
+      "maths_textbook:000211",
+      "maths_textbook:000212",
+      "maths_textbook:000253",
+      "maths_textbook:000459",
+      "maths_textbook:000461",
+      "maths_textbook:000632",
+      "maths_textbook:000636"
+    ],
+    "section": "1.2 Leibnitz's Theorem",
+    "notes": "rarest indexed key in section"
+  },
+  {
+    "id": "maths_textbook:1-4-partial-differential-coefficients:heading",
+    "doc_id": "maths_textbook",
+    "class": "heading",
+    "query": "1.4 Partial Differential Coefficients",
+    "targets": [
+      "maths_textbook:000053",
+      "maths_textbook:000054",
+      "maths_textbook:000055",
+      "maths_textbook:000056",
+      "maths_textbook:000057",
+      "maths_textbook:000058",
+      "maths_textbook:000059",
+      "maths_textbook:000060",
+      "maths_textbook:000061",
+      "maths_textbook:000062",
+      "maths_textbook:000063",
+      "maths_textbook:000064",
+      "maths_textbook:000065",
+      "maths_textbook:000066",
+      "maths_textbook:000067",
+      "maths_textbook:000068",
+      "maths_textbook:000069",
+      "maths_textbook:000070",
+      "maths_textbook:000071",
+      "maths_textbook:000072",
+      "maths_textbook:000073",
+      "maths_textbook:000075",
+      "maths_textbook:000076",
+      "maths_textbook:000077",
+      "maths_textbook:000078"
+    ],
+    "section": "1.4 Partial Differential Coefficients",
+    "notes": ""
+  },
+  {
+    "id": "maths_textbook:1-4-partial-differential-coefficients:rephrase",
+    "doc_id": "maths_textbook",
+    "class": "rephrase",
+    "query": "successive partial derivatives of a function of two variables",
+    "targets": [
+      "maths_textbook:000053",
+      "maths_textbook:000054",
+      "maths_textbook:000055",
+      "maths_textbook:000056",
+      "maths_textbook:000057",
+      "maths_textbook:000058",
+      "maths_textbook:000059",
+      "maths_textbook:000060",
+      "maths_textbook:000061",
+      "maths_textbook:000062",
+      "maths_textbook:000063",
+      "maths_textbook:000064",
+      "maths_textbook:000065",
+      "maths_textbook:000066",
+      "maths_textbook:000067",
+      "maths_textbook:000068",
+      "maths_textbook:000069",
+      "maths_textbook:000070",
+      "maths_textbook:000071",
+      "maths_textbook:000072",
+      "maths_textbook:000073",
+      "maths_textbook:000075",
+      "maths_textbook:000076",
+      "maths_textbook:000077",
+      "maths_textbook:000078"
+    ],
+    "section": "1.4 Partial Differential Coefficients",
+    "notes": "handwritten paraphrase"
+  },
+  {
+    "id": "maths_textbook:1-4-partial-differential-coefficients:exact_id",
+    "doc_id": "maths_textbook",
+    "class": "exact_id",
+    "query": "APB",
+    "targets": [
+      "maths_textbook:000055"
+    ],
+    "section": "1.4 Partial Differential Coefficients",
+    "notes": "rarest indexed key in section"
+  },
+  {
+    "id": "maths_textbook:1-4-partial-differential-coefficients:body_phrase",
+    "doc_id": "maths_textbook",
+    "class": "body_phrase",
+    "query": "Again differentiating partially to",
+    "targets": [
+      "maths_textbook:000065"
+    ],
+    "section": "1.4 Partial Differential Coefficients",
+    "notes": "mid-body phrase, not in title"
+  },
+  {
+    "id": "maths_textbook:1-4-partial-differential-coefficients:typo",
+    "doc_id": "maths_textbook",
+    "class": "typo",
+    "query": "partally",
+    "targets": [
+      "maths_textbook:000011",
+      "maths_textbook:000013",
+      "maths_textbook:000050",
+      "maths_textbook:000053",
+      "maths_textbook:000054",
+      "maths_textbook:000056",
+      "maths_textbook:000057",
+      "maths_textbook:000058",
+      "maths_textbook:000062",
+      "maths_textbook:000065",
+      "maths_textbook:000066",
+      "maths_textbook:000069",
+      "maths_textbook:000071",
+      "maths_textbook:000072",
+      "maths_textbook:000083",
+      "maths_textbook:000089",
+      "maths_textbook:000091",
+      "maths_textbook:000107",
+      "maths_textbook:000108",
+      "maths_textbook:000114",
+      "maths_textbook:000126",
+      "maths_textbook:000183",
+      "maths_textbook:000214",
+      "maths_textbook:000222",
+      "maths_textbook:000224",
+      "maths_textbook:000231",
+      "maths_textbook:000234",
+      "maths_textbook:000246",
+      "maths_textbook:000700",
+      "maths_textbook:000759",
+      "maths_textbook:000880",
+      "maths_textbook:000899"
+    ],
+    "section": "1.4 Partial Differential Coefficients",
+    "notes": "one-letter deletion of rare long word"
+  },
+  {
+    "id": "maths_textbook:1-1-nth-derivative-of-some-elementary-functions:heading",
+    "doc_id": "maths_textbook",
+    "class": "heading",
+    "query": "1.1 nth Derivative of Some Elementary Functions",
+    "targets": [
+      "maths_textbook:000008",
+      "maths_textbook:000009",
+      "maths_textbook:000010",
+      "maths_textbook:000011",
+      "maths_textbook:000012",
+      "maths_textbook:000013",
+      "maths_textbook:000014",
+      "maths_textbook:000015",
+      "maths_textbook:000016",
+      "maths_textbook:000017"
+    ],
+    "section": "1.1 nth Derivative of Some Elementary Functions",
+    "notes": ""
+  },
+  {
+    "id": "maths_textbook:1-1-nth-derivative-of-some-elementary-functions:rephrase",
+    "doc_id": "maths_textbook",
+    "class": "rephrase",
+    "query": "repeated differentiation of elementary functions like polynomials and exponentials",
+    "targets": [
+      "maths_textbook:000008",
+      "maths_textbook:000009",
+      "maths_textbook:000010",
+      "maths_textbook:000011",
+      "maths_textbook:000012",
+      "maths_textbook:000013",
+      "maths_textbook:000014",
+      "maths_textbook:000015",
+      "maths_textbook:000016",
+      "maths_textbook:000017"
+    ],
+    "section": "1.1 nth Derivative of Some Elementary Functions",
+    "notes": "handwritten paraphrase"
+  },
+  {
+    "id": "maths_textbook:1-1-nth-derivative-of-some-elementary-functions:exact_id",
+    "doc_id": "maths_textbook",
+    "class": "exact_id",
+    "query": "a2",
+    "targets": [
+      "maths_textbook:000008",
+      "maths_textbook:000045",
+      "maths_textbook:000151",
+      "maths_textbook:000153",
+      "maths_textbook:000155",
+      "maths_textbook:000168",
+      "maths_textbook:000211",
+      "maths_textbook:000212",
+      "maths_textbook:000253",
+      "maths_textbook:000459",
+      "maths_textbook:000461",
+      "maths_textbook:000632",
+      "maths_textbook:000636"
+    ],
+    "section": "1.1 nth Derivative of Some Elementary Functions",
+    "notes": "rarest indexed key in section"
+  },
+  {
+    "id": "maths_textbook:1-1-nth-derivative-of-some-elementary-functions:typo",
+    "doc_id": "maths_textbook",
+    "class": "typo",
+    "query": "derivtive",
+    "targets": [
+      "maths_textbook:000008",
+      "maths_textbook:000011",
+      "maths_textbook:000012",
+      "maths_textbook:000017",
+      "maths_textbook:000019",
+      "maths_textbook:000023",
+      "maths_textbook:000025",
+      "maths_textbook:000031",
+      "maths_textbook:000034",
+      "maths_textbook:000036",
+      "maths_textbook:000044",
+      "maths_textbook:000045",
+      "maths_textbook:000053",
+      "maths_textbook:000054",
+      "maths_textbook:000075",
+      "maths_textbook:000107",
+      "maths_textbook:000133",
+      "maths_textbook:000141",
+      "maths_textbook:000143",
+      "maths_textbook:000145",
+      "maths_textbook:000149",
+      "maths_textbook:000150",
+      "maths_textbook:000153",
+      "maths_textbook:000183",
+      "maths_textbook:000184",
+      "maths_textbook:000209",
+      "maths_textbook:000210",
+      "maths_textbook:000214",
+      "maths_textbook:000221",
+      "maths_textbook:000699",
+      "maths_textbook:000700",
+      "maths_textbook:000702",
+      "maths_textbook:000708",
+      "maths_textbook:000709",
+      "maths_textbook:000710",
+      "maths_textbook:000711",
+      "maths_textbook:000713",
+      "maths_textbook:000714",
+      "maths_textbook:000715",
+      "maths_textbook:000716",
+      "maths_textbook:000720",
+      "maths_textbook:000723",
+      "maths_textbook:000724",
+      "maths_textbook:000742",
+      "maths_textbook:000745",
+      "maths_textbook:000746",
+      "maths_textbook:000750",
+      "maths_textbook:000759",
+      "maths_textbook:000825",
+      "maths_textbook:000861",
+      "maths_textbook:000862",
+      "maths_textbook:000867",
+      "maths_textbook:000873",
+      "maths_textbook:000888",
+      "maths_textbook:000898",
+      "maths_textbook:000899"
+    ],
+    "section": "1.1 nth Derivative of Some Elementary Functions",
+    "notes": "one-letter deletion of rare long word"
+  }
+]
