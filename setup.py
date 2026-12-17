@@ -6,6 +6,7 @@ fallbacks in keyrag/*.py are the reference implementations).
 """
 
 import shutil
+import sys
 from pathlib import Path
 
 from setuptools import Extension, setup
@@ -28,7 +29,9 @@ try:
                     str(include_dir),
                     str(package_dir / "ext" / "robin_map" / "include"),
                 ],
-                extra_compile_args=["-O3", "-std=c++17"],
+                extra_compile_args=(
+                    ["-O3", "-std=c++17"] if sys.platform != "win32" else []
+                ),
             )
         ]
 except Exception:
