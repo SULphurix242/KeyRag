@@ -104,6 +104,11 @@ On the 3-material corpus (42 queries, 2 s think time): 0.11 s total CPU over
 an 84 s session (~0.03% of system capacity on a 4-logical-CPU host; idle
 probe 0.0002%). Per-query CPU mean 2.6 ms, max 9 ms.
 
+Ingestion (same host): the 447-page maths textbook takes ~1.1 s for core
+extraction+indexing (0.62 s PyMuPDF/TOC slicing + 0.35 s chunking/keys/DB
+insert, median of 3 fresh-DB runs), ~2.3 s total with default formula-crop
+detection enabled (0.87 s detection + 0.30 s registration of 2,347 crops).
+
 ## Native port rule
 
 Keep Python + SQLite while SLOs hold. Port only a measured pure-Python
