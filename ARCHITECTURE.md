@@ -1,0 +1,372 @@
+# KeyRAG v0.1.0 — Architecture Document
+
+## Overview
+
+KeyRAG is a **zero-neural hierarchical lexical RAG system** that enables GPU/LLM-free searching of books and papers. The core philosophy is: *SQLite is the librarian; the LLM is the reader.* All retrieval is lexical/FTS5; no local embedding models are loaded in steady state.
+
+The system targets **<3% average CPU** on a 4C/8T i5-10300H laptop and **sub-20ms query latency** at 100k searchable nodes.
+
+---
+
+## High-Level Pipeline
+
+```mermaid
+flowchart TD
+    A[Document Ingest] -->|PDF/HTML/MD/TXT| B[PyMuPDF / HTML Parser]
+    B --> C[Section Tree + Heading Hierarchy]
+    C --> D[Leaf Chunking (700 char target)]
+    D --> E[Distinctive Key Extraction]
+    E -->|Formula blocks| F[Formula Detection (PyMuPDF stats)]
+    F --> G[Hash-Cached Pending Crops (SQLite)]
+    D & E & G --> H[DocumentInput (Node list + exact_keys)]
+    H -->|atomic replace| I[SQLite FTS5 DB]
+    I -->|Query| J[QueryEngine 3-Tier Waterfall]
+    J -->|RRF Fusion| K[Ranked Hits + Context Packets]
+    K -->|Evidence Packets| L[BYOK LLM / GPU Server]
+```
+
+---
+
+## 1. Ingestion Pipeline (`keyrag/ingest.py`)
+
+### 1.1 Document Format Support
+
+| Format | Parser | Key Features |
+|---|---|---|
+| **PDF** (born-digital + scanned with text layer) | PyMuPDF (`fitz`) | TOC-first heading extraction, font-heuristic section parsing, formula block detection |
+| **HTML** | Custom HTML parser (`_MarkdownHTMLParser`) | Script/style stripping, heading extraction, section tree |
+| **Markdown** | Markdown heading regex | ATX/Setext headings, body extraction |
+| **Plain Text** | Numbered-heading regex + Markdown parser | Chapter/section numbering detection, uppercase heading detection |
+
+### 1.2 Section Tree Building
+
+1. Extract sections (TOC if available; otherwise font-size/bold heuristic)
+2. Build a `_SectionNode` tree respecting heading levels (1-6)
+3. Post-order traversal emits records:
+   - **Structural nodes** (heading tree) — `searchable=0`, used for `title_path` and parent context
+   - **Leaf chunks** — `searchable=1`, full-text indexed, distinctive keys attached
+   - Adjacent leaves linked via `prev_id`/`next_id` for document-order traversal
+
+### 1.3 Chunking (`split_text_into_chunks`)
+
+- Target: 700 characters per chunk
+- Max: 1200 characters
+- Sentence-aware splitting with paragraph boundaries
+- Guarantees every leaf has >= 300 chars (minimum threshold)
+
+### 1.4 Distinctive Key Extraction
+
+Three classes of keys per leaf chunk:
+
+| Key Type | Source | Weight |
+|---|---|---|
+| **meta keys** | Title path tokens + distinctive terms (DF/IDF over doc's own leaves) | 0.55 |
+| **identifiers** | CVE/CWE/CAPEC codes, entity patterns, code patterns, acronyms | 1.0 |
+| **aliases** | `FullName (AK)` patterns from prose | 0.95 |
+
+The `distinctive_terms` function uses either C++ `term_counts` nanobind kernel (~1.7× faster) or pure-Python fallback.
+
+### 1.5 Formula Detection (`keyrag/formulae.py`)
+
+**Pure PyMuPDF block statistics — no rendering, no OCR during ingest.**
+
+Per-block scoring combines:
+
+| Feature | Contribution |
+|---|---|
+| Math font hints (symbol, txsi, cmmi, etc.) | +0.4 |
+| Symbol density >= 0.35 | +0.45 |
+| Symbol density 0.22–0.35 | +0.25 |
+| Symbol density 0.15–0.22 | +0.10 |
+| Bad glyphs (fffd, emoji blocks) | +0.25 |
+| Fragmented glyphs (>=40% 1-char tokens) | +0.15 |
+| Equation marker (`=`) | +0.1 |
+
+Threshold: score >= 0.5 triggers registration as pending crop.
+
+**Detection results are hash-cached** via `region_hash(doc_content_hash, page_no, bbox)` — deduplication across re-ingests.
+
+**Pending crops are registered** in the `formulae` table with status `detected`. No OCR runs during ingest.
+
+### 1.6 Public Ingest Entry Points
+
+- `ingest_text(db, doc_id, title, text, source_type)` — Markdown-like text
+- `ingest_html(db, doc_id, title, html)` — HTML pages
+- `ingest_file(db, path)` — PDF/HTML/MD/TXT from path
+- `ingest_sections(db, doc_id, source_type, title, sections)` — pre-parsed sections
+
+All entry points call `db.replace_document(document)` for atomic replace-on-reingest.
+
+---
+
+## 2. Storage Layer (`keyrag/db.py`)
+
+### 2.1 Schema (v2)
+
+Core tables:
+
+| Table | Purpose |
+|---|---|
+| `documents` | Document metadata (doc_pk, doc_id, source_type, title, content_hash, version) |
+| `nodes` | Leaf chunks + structural parents (id, node_id, doc_pk, level, order_index, title, title_path, summary, keys, full_text, content_hash, token_est, page_start/end, extraction_quality, searchable) |
+| `node_keys` | Exact-match side table (node_pk, key_display, key_raw_lower, key_alnum_compact, key_type, weight) — **immune to porter stemming** |
+| `key_trigrams` | Trigram index for typo/prefix matching (trigram, node_pk) |
+| `meta_fts` | FTS5 virtual table: keys + title_path + summary (tokenize=porter unicode61 remove_diacritics 2) |
+| `body_fts` | FTS5 virtual table: full_text (same tokenizer) |
+| `formulae` | Detected/recognized formula blocks (formula_pk, node_pk, doc_pk, page_no, bbox, region_hash, latex, plain_text, provider, model_version, confidence, status) |
+| `formula_fts` | FTS5 on formulae.latex + plain_text, only status='recognized' rows |
+
+**Triggers** keep FTS tables in sync on node insert/delete/update and formula status changes.
+
+### 2.2 WAL Mode
+
+- `PRAGMA journal_mode=WAL` — write-ahead log for concurrent readers
+- `PRAGMA synchronous=NORMAL` — balance between safety and speed
+- `PRAGMA foreign_keys=ON` — cascading delete on documents
+
+### 2.3 Atomic Document Replace
+
+`replace_document()`:
+
+1. Delete existing nodes + triggers fire delete cascades
+2. Insert new nodes + triggers fire insert cascades
+3. Update exact_keys + key_trigrams (INSERT OR IGNORE)
+4. All-or-nothing via `with self.conn:` transaction
+
+---
+
+## 3. Query Engine (`keyrag/query.py`)
+
+### 3.1 3-Tier Waterfall Retrieval
+
+#### Tier 1: Exact Key Matching
+
+- Extract query IDs via `_ID_PATTERNS` (CVE, CWE, CAPEC, CAP codes, chapter/section patterns)
+- Look up in `node_keys` by `key_raw_lower` or `key_alnum_compact`
+- Return limited candidates (`candidate_limit=100`)
+- **SKOG**: if exactly 1 hit with coverage >= 0.5 → skip Tier 2, label confidence "high"
+
+#### Tier 2: Meta FTS5 BM25 + Gate
+
+- Query `meta_fts` with AND operator (all query terms must appear)
+- **Coverage gate**: fraction of query terms present in top candidate's meta fields
+- **Margin ratio**: (2nd-best score - best score) / |best score|
+- **Decision**: if coverage >= 0.75 **and** margin >= 0.15 → confidence "high", skip widening
+- Otherwise → proceed to Tier 3 widening
+
+#### Tier 3: Gated Widening + RRF
+
+When Tier 2 doesn't achieve "high" confidence, the following sources are activated (all over the **same narrowed candidate pool**):
+
+| Source | Operator | Weight (RRF) |
+|---|---|---|
+| `meta_or` | FTS5 OR | 0.7 |
+| `body` | FTS5 AND then OR fallback | 0.9 |
+| `prefix` | FTS5 prefix on terms >= 4 chars | 0.5 |
+| `trigram` | key_trigrams overlap (>= 35% of rare grams) | 0.6 |
+| `formula` | `formula_fts` OR tokens | 1.2 |
+| `static` | Potion embed dot-product (if enabled) | `static_weight` (default 1.0) |
+| `arctic` | Arctic XS embed dot-product (if enabled) | `arctic_weight` (default 0.5) |
+| `fuzzy` | rapidfuzz whole-haystack ratio | 0.5 |
+| `phrase` | Verbatim phrase in body (nanobind `count_phrase` or Python fallback) | 1.2 |
+
+**Reciprocal Rank Fusion** merges all sources without score-scale normalization:
+
+```
+fused[pk] += weight * (1.0 / (60 + rank))
+```
+
+where `rank` is the 1-based position within each source's ranked list.
+
+### 3.2 Phrase Matching
+
+When widening is active AND (user quoted phrase OR small margin), verifies if any candidate's body contains the query phrase verbatim:
+
+- Uses C++ `count_phrase` nanobind kernel (~2.9× faster) if available
+- Pure-Python fallback: tokenize body with `builder_tokens`, count exact phrase matches
+- If found: +1.2 RRF boost
+
+### 3.3 Fuzzy Matching
+
+When union of candidates is non-empty after widening:
+
+- Token-level fuzzy match against title_path + keys + summary
+- rapidfuzz ratio if available, else Python `difflib`
+- +0.5 RRF boost
+
+### 3.4 Context Assembly
+
+After RRF ranking, top-k hits are assembled into `ContextPacket` objects:
+
+- Snippet around query terms (900 char max, preserves surrounding context)
+- Parent summary (from heading tree) — token-budgeted
+- Token budget: 2500 tokens total (configurable)
+- De-duplication by `content_hash`
+
+---
+
+## 4. Optional Widening Sources
+
+### 4.1 Static Vectors (Potion) (`keyrag/static_vectors.py`)
+
+- **Matrix**: 63,091 x 512 fp32 token->vector table (safetensors)
+- **Encoding**: WordPiece tokenization + mean pooling + L2 normalization
+- **Cost**: Pure NumPy — no transformer inference
+- **Storage**: Sidecar memmap `<db>.static.npy` + JSON manifest keyed by node_pk
+- **Scoring**: Dot-product over candidate pool only (not whole index)
+- **Weight**: `static_weight` in QueryConfig (default 1.0)
+- **Status**: Off by default after measured neutral-to-negative fusion results
+
+### 4.2 Arctic XS (`keyrag/arctic_vectors.py`)
+
+- **Model**: Snowflake `snowflake-arctic-embed-xs` int8 ONNX
+- **Tokenization**: WordPiece over vocab.txt (pure Python or C++ native kernel)
+- **Encoding**: Mean pooling with [CLS]/[SEP], capped at 256 tokens
+- **Dim**: 384 (int8)
+- **Query cache**: In-process LRU (up to 5000 entries)
+- **Scoring**: Dot-product over candidate pool only
+- **Weight**: `arctic_weight` in QueryConfig (default 0.5)
+- **Status**: Off by default; scoped fusion at weight 0.5 preserves recall but doesn't rescue rephrase misses
+
+Both sources are **optional** behind `--static-model-dir` and `--arctic-model-dir` CLI flags. They activate only in the Tier3 widening stage and only over the already-narrowed candidate pool.
+
+---
+
+## 5. Formula Fallback Pipeline (`keyrag/formulae.py`)
+
+### 5.1 Detection (Ingest-Only)
+
+- PyMuPDF block statistics, no rendering
+- Hash-cached region hashes for deduplication
+- Registered as `status='detected'` in `formulae` table
+
+### 5.2 Lazy Recognition
+
+Two pathways:
+
+| Pathway | Mechanism |
+|---|---|
+| **Agent-vision** | Multimodal agent reads PNG crops (via `export_pending_crops`) writes JSON results |
+| **RapidLaTeX sidecar** | Persistent subprocess with ONNX inference, `taskset` CPU pinning, `nice` priority |
+
+### 5.3 `export_pending_crops / import_formula_results` Bridge
+
+- `export_pending_crops(db, out_dir)` — renders PNG crops + manifest.json
+- Agent/manual reads PNGs, writes results keyed by `formula_pk`
+- `import_formula_results(db, results_path)` — applies externally produced LaTeX results
+- Updates `formulae` table: `latex`, `plain_text`, `provider`, `model_version`, `confidence`, `status='recognized'`
+
+### 5.4 `process_pending_formulae`
+
+- Lazily OCRs pending crops via a `FormulaProvider`
+- **`min_confidence` gate**: results below threshold stay `detected` (counted as `low_confidence`) for manual review
+- Cached by `region_hash + provider + model_version` — second+ recognition O(1)
+
+### 5.5 Formula FTS Search
+
+When `formula_fts` has recognized rows, queries can search by LaTeX or plain text:
+
+```sql
+SELECT ... FROM formula_fts MATCH 'integral' ORDER BY bm25(formula_fts, 2.0, 1.0)
+```
+
+---
+
+## 6. Session / CPU Measurement (`keyrag/session.py`)
+
+- Measures **retrieval-only** CPU (LLM generation excluded by design)
+- Think-time sleeps are **idle wall time**; CPU measured with `time.process_time()`
+- Reports:
+  - `cpu_percent_of_system` — share of total system capacity (Task Manager style)
+  - `cpu_percent_one_core_equivalent` — % of a single core busy
+  - Per-query wall mean, CPU mean, CPU max
+- **Baseline**: idle probe (5s bare DB connection) reports ~0.0002% system CPU
+
+---
+
+## 7. Golden Set Evaluation (`keyrag/golden.py`)
+
+- **42 real-corpus queries** across 5 classes (from 3 PDFs):
+  - exact_id: rarest indexed key in section
+  - heading: section title match
+  - body_phrase: rare 4-word window from mid-body
+  - typo: one-letter deletion of rare long word
+  - rephrase: handwritten paraphrase (vocabulary gap)
+- **Recall@5 and MRR** per class
+- **Synthetic benchmark**: 100k nodes, p95 = 9.5 ms, all SLOs met
+
+---
+
+## 8. LLM Bridge (`keyrag/llm_bridge.py`)
+
+- Injection-safe evidence packets (structured, citation-validated)
+- BYOK chat client (API key only; no local LLM in steady state)
+- Citation validation with empty-hit short-circuit
+
+---
+
+## 9. C++ Nanobind Kernels (`native/_native.cpp`)
+
+| Kernel | Function | Measured Speedup |
+|---|---|---|
+| `basic_tokens` | ASCII tokenization (split on space/punct) | — (pure-Python fallback identical) |
+| `term_counts` | Per-text term → DF counts (with stopword filter) | **1.7×** |
+| `WordPieceTokenizer.make` | WP tokenizer construction | — |
+| `WordPieceTokenizer.tokenize` | WP token → ID sequence | — |
+| `WordPieceTokenizer.tokenize_batch` | Batch WP tokenization | — |
+| `count_phrase` | Phrase occurrence count in token stream | **2.9×** |
+
+All pure-Python fallbacks are **behaviorally identical** for ASCII/English corpora; only unicode edge cases may differ.
+
+---
+
+## 10. Publishing & Installation
+
+### 10.1 Build System
+
+- `pyproject.toml` — modern metadata, SPDX license expression, optional deps
+- `setup.py` — nanobind + C++ extension (gates GCC flags to non-Windows)
+- `MANIFEST.in` — sdist exclusions: no PDFs, no `.db`, no `.so`, no model files
+
+### 10.2 Single-Command Install
+
+```bash
+pip install keyrag          # one command
+# → builds _native.cpython-312-x86_64-linux-gnu.so if compiler present
+# → pure-Python fallback otherwise (install never fails)
+```
+
+### 10.3 Optional Dependencies
+
+```toml
+[project.optional-dependencies]
+pdf = ["PyMuPDF>=1.24"]
+fuzzy = ["rapidfuzz>=3"]
+static = ["numpy>=1.26"]
+arctic = ["numpy>=1.26", "onnxruntime>=1.20"]
+native = ["nanobind"]  # pulled in by setup.py
+dev = ["pytest", "pytest-mock", "twine", "build"]
+```
+
+### 10.4 From GitHub (pre-PyPI)
+
+```bash
+pip install git+https://github.com/SULphurix242/KeyRag.git
+# → same behavior: native when compiler available, pure-Python fallback
+```
+
+---
+
+## System Requirements
+
+| Component | Minimum | Recommended |
+|---|---|---|
+| Python | 3.11 | 3.12+ |
+| RAM | 2 GB | 4+ GB (for 100k+ nodes) |
+| CPU | 2 cores | 4C/8T (i5-10300H class) |
+| Disk | 100 MB free | SSD preferred |
+| Optional (PDF) | PyMuPDF | — |
+| Optional (fuzzy) | rapidfuzz | — |
+| Optional (static) | numpy + safetensors | — |
+| Optional (Arctic) | numpy + onnxruntime | — |
+| Optional (native) | C++ compiler + nanobind | — |
