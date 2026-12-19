@@ -11,13 +11,32 @@ KeyRAG v1.1 is a Python-first prototype designed to run cool on a laptop CPU:
 - A GPU-hosted or BYOK LLM receives small, cited evidence packets only at
   answer time. Search-only mode works with no LLM at all.
 
+## Install
+
+```bash
+python -m pip install keyrag                 # core (no required dependencies)
+python -m pip install "keyrag[pdf,fuzzy]"    # optional PDF/fuzzy extras
+python -m pip install "keyrag[all]"          # every optional feature
+```
+
+The optional C++ kernels (`keyrag._native`) are compiled automatically when a
+C++ compiler and `nanobind` are available; otherwise the pure-Python fallbacks
+are used and installation still succeeds. Set `KEYRAG_NO_NATIVE=1` to force a
+pure-Python install.
+
+For development from a checkout:
+
+```bash
+git clone https://github.com/SULphurix242/KeyRag.git
+cd KeyRag
+python -m pip install -e ".[pdf,fuzzy,dev]"
+python -m pytest -q
+```
+
 ## Quickstart
 
 ```bash
-cd keyrag
-python -m pip install -e ".[pdf,fuzzy,dev]"   # pdf/fuzzy extras are optional
-python -m pytest -q
-python -m keyrag.bench --db bench.db --docs 20 --nodes-per-doc 50
+keyrag bench --db bench.db --docs 20 --nodes-per-doc 50
 ```
 
 ```python
@@ -74,9 +93,11 @@ Storage invariants:
 ## Benchmark
 
 ```bash
-python -m keyrag.bench --db bench.db --docs 100 --nodes-per-doc 100 --per-class 25
-python -m keyrag.bench --db bench.db --docs 1000 --nodes-per-doc 100 --cold --out bench-100k.json
+keyrag bench --db bench.db --docs 100 --nodes-per-doc 100 --per-class 25
+keyrag bench --db bench.db --docs 1000 --nodes-per-doc 100 --cold --out bench-100k.json
 ```
+
+Equivalent module form: `python -m keyrag.bench ...`.
 
 Reports recall@5/MRR by query class (`exact_id`, `heading`, `body_phrase`,
 `typo`, `rephrase`), p50/p95 wall and CPU time, index size, and node counts.
@@ -96,7 +117,7 @@ latency and roughly half the %-of-system CPU on 8 threads).
 Reading-session CPU (retrieval only; LLM generation is GPU/BYOK):
 
 ```bash
-python -m keyrag.session --db data/keyrag.db --queries golden/queries.json \
+keyrag session --db data/keyrag.db --queries golden/queries.json \
     --think-seconds 2 --rounds 1
 ```
 
@@ -196,6 +217,7 @@ python3 -m pip install nanobind
 bash native/build.sh          # direct g++ build into keyrag/
 # or: python3 -m pip install .   (setup.py builds the extension when
 #                                 nanobind + a compiler are available)
+# pure-Python only: KEYRAG_NO_NATIVE=1 python3 -m pip install .
 ```
 
 Converted kernels (measured on this corpus, 1,007 real chunks):

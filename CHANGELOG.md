@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.0 — 2026-12-17
+## 0.1.0 — 2026-12-19
 
-Initial public release candidate.
+Initial public release.
 
 - Zero-neural hierarchical retrieval over SQLite FTS5: exact-key tier,
   metadata BM25 with coverage/margin gate, gated widening (OR, prefix,
@@ -23,3 +23,8 @@ Initial public release candidate.
   short-circuit, and citation validation.
 - Golden-set evaluator and synthetic benchmark harness (100k-node SLOs);
   reading-session CPU measurement.
+- Pip packaging: single-sourced version, `keyrag` / `keyrag-bench` /
+  `keyrag-golden` / `keyrag-session` console scripts, `python -m keyrag`,
+  optional-dependency extras, and `KEYRAG_NO_NATIVE=1` pure-Python builds.
+- CI on Python 3.11–3.14 and trusted-publishing release workflow with
+  cibuildwheel native wheels.

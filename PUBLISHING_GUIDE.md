@@ -1,27 +1,45 @@
-# Publishing Guide for KeyRAG v0.1.0
+# Publishing Guide for KeyRAG
 
-## ✅ Status: Ready for Publication
+## Status
 
-The package is **publishable** end-to-end:
-- Name `keyrag` is free on PyPI (confirmed 404)
-- `twine check` passes on both sdist and wheel
-- Wheel installs and runs in a fresh Python 3.12 venv
-- Sdist install compiles native kernels automatically when a compiler exists
-- Pure-Python fallback is guaranteed on machines without a compiler
+The package builds as a standard PEP 517 project:
+
+- `python -m build` produces an sdist and a wheel.
+- `twine check` passes on both artifacts.
+- `pip install keyrag` works from PyPI/TestPyPI, a wheel, or the sdist.
+- The sdist compiles the optional C++ kernels when a compiler is present and
+  falls back to pure Python otherwise.
+- A portable `py3-none-any` wheel can be produced with `KEYRAG_NO_NATIVE=1`.
+
+Version is single-sourced from `keyrag/__init__.py` (`__version__`); do not
+edit a version in `pyproject.toml`.
 
 ---
 
-## 1. Publish to TestPyPI (Rehearsal)
+## 1. Build and verify locally
 
 ```bash
-# From /home/kali/Downloads/VRAG (clean checkout, no build artifacts)
-twine upload --repository testpypi /tmp/opencode/keyrag-dist/*
+# From the repository root, with a clean checkout
+python -m pip install --upgrade build twine
 
-# Install from TestPyPI to verify
-pip install --index-url https://test.pypi.org/simple/ keyrag
+# Recommended release artifacts: sdist + pure-Python wheel
+KEYRAG_NO_NATIVE=1 python -m build --outdir /tmp/opencode/keyrag-dist
+twine check /tmp/opencode/keyrag-dist/*
+```
 
-# Run a quick smoke test
-python3 -c "
+To test the native build locally (produces a `linux_x86_64` wheel, which is
+for local testing only — **PyPI rejects `linux_x86_64` tags**):
+
+```bash
+python -m build --outdir /tmp/opencode/keyrag-dist-native
+```
+
+Install and smoke-test in a fresh environment:
+
+```bash
+python -m venv /tmp/opencode/keyrag-venv
+/tmp/opencode/keyrag-venv/bin/pip install /tmp/opencode/keyrag-dist/*.whl
+/tmp/opencode/keyrag-venv/bin/python -c "
 from keyrag.db import KeyRAGDB
 from keyrag.ingest import ingest_text
 from keyrag.query import QueryEngine
@@ -29,106 +47,97 @@ from keyrag.query import QueryEngine
 db = KeyRAGDB(':memory:')
 ingest_text(db, doc_id='demo', title='Demo', text='# Scheduling\n\nMLFQ scheduler handles bursts with quantum timers.')
 r = QueryEngine(db).search('MLFQ scheduler quantum timers', top_k=3)
-hits = [(h.node_id, h.title_path) for h in r.hits]
-print('Smoke hits:', hits)
+print('Smoke hits:', [(h.node_id, h.title_path) for h in r.hits])
 db.close()
 "
+/tmp/opencode/keyrag-venv/bin/keyrag --version
 ```
 
-**Expected**: `Smoke hits: [('demo:000001', 'Demo > Scheduling')]`
+Expected smoke output: `Smoke hits: [('demo:000001', 'Demo > Scheduling')]`.
 
 ---
 
-## 2. Publish to Real PyPI
+## 2. Publish to TestPyPI (rehearsal)
+
+```bash
+twine upload --repository testpypi /tmp/opencode/keyrag-dist/*
+
+python -m venv /tmp/opencode/testpypi-venv
+/tmp/opencode/testpypi-venv/bin/pip install \
+    --index-url https://test.pypi.org/simple/ \
+    --extra-index-url https://pypi.org/simple/ keyrag
+/tmp/opencode/testpypi-venv/bin/keyrag --version
+```
+
+`--extra-index-url` is needed only because TestPyPI may not mirror optional
+dependencies.
+
+---
+
+## 3. Publish to real PyPI
+
+### 3.1 Automated release (recommended)
+
+`.github/workflows/release.yml` builds the sdist, builds manylinux/macOS
+wheels with cibuildwheel, and publishes via **PyPI Trusted Publishing** when a
+`v*` tag is pushed:
+
+```bash
+git tag v0.1.0
+git push --follow-tags
+```
+
+One-time setup on PyPI:
+
+1. PyPI → Account → Publishing → Add a new pending publisher.
+2. Owner `SULphurix242`, repository `KeyRag`, workflow `release.yml`,
+   environment `pypi`.
+3. Create a `pypi` environment in the GitHub repository settings.
+
+No API token is stored on your machine.
+
+### 3.2 Manual upload
+
+Only upload artifacts whose platform tags PyPI accepts (sdist, `py3-none-any`,
+or manylinux/macOS wheels):
 
 ```bash
 twine upload /tmp/opencode/keyrag-dist/*
 ```
 
-**Name confirmed free**: `keyrag` returned 404 on PyPI registry check (date of audit: 2026-12-17).
+**Name confirmed free**: `keyrag` returned 404 on the PyPI registry check
+(audit date: 2026-12-17).
 
 ---
 
-## 3. Post-Publishing Maintenance
+## 4. Post-publishing maintenance
 
-### 3.1 GitHub Actions CI
+### 4.1 CI
 
-Consider adding a `.github/workflows/python-package.yml`:
+`.github/workflows/ci.yml` runs the test suite on Python 3.11–3.14, builds the
+sdist and pure wheel, and runs `twine check` on every push/PR.
 
-```yaml
-name: Python Package CI
+### 4.2 Prebuilt native wheels
 
-on:
-  push:
-    tags:
-      - 'v*'
-  pull_request:
+`[tool.cibuildwheel]` in `pyproject.toml` targets cp311–cp314. To extend the
+matrix (for example Windows, once native compilation is verified there), edit
+the `skip` list and the release workflow's `matrix.os`.
 
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
-    steps:
-      - uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-      - name: Install build deps
-        run: |
-          python -m pip install --upgrade pip setuptools wheel
-          pip install nanobind
-      - name: Build and test
-        run: |
-          python -m build --sdist /tmp/opencode/dist
-          python -m pytest -q
-      - name: Upload dist
-        uses: actions/upload-artifact@v4
-        with:
-          name: keyrag-dist
-          path: /tmp/opencode/dist/*
+### 4.3 Version bumping
 
-  # Phase 2: prebuilt wheels
-  # cibuildwheel:
-  #   build-dir: /tmp/opencode/wheels
-  #   platform: manylinux2014_x86_64
-```
+1. Update `__version__` in `keyrag/__init__.py`.
+2. Add a `CHANGELOG.md` entry.
+3. Commit, tag `vX.Y.Z`, and push the tag.
+4. The release workflow publishes automatically.
 
-### 3.2 PyPI Trusted Publishing
+### 4.4 Pure-Python fallback
 
-If your repo is on GitHub (which it is: `SULphurix242/KeyRag`), you can set up **Trusted Publishing** in PyPI settings:
-
-1. Go to PyPI → Account → Trusted publishers
-2. Connect GitHub organization `SULphurix242`
-3. Select repository `KeyRag`
-4. Future `git push → main` auto-publishes to PyPI
-
-No API tokens needed on your machine — recommended.
-
-### 3.3 Phase 2: Prebuilt Native Wheels
-
-Currently `pip install keyrag` builds native kernels on the user's machine (good; ~11 s on a typical dev machine). For instant-native without compilation, add `cibuildwheel` to GitHub Actions:
-
-```yaml
-- name: cibuildwheel
-  uses: builder-io/cibuildwheel@v2
-  with:
-    output-dir: /tmp/opencode/wheels
-```
-Then upload the resulting `.whl` files to PyPI. Users on cp311–cp314 × Linux/macOS/Windows get instant native speed.
-
-### 3.4 Version Bumping
-
-To release v0.2.0, update:
-- `pyproject.toml` `version = "0.2.0"`
-- Git tag `v0.2.0` + `git push --follow-tags`
-- Rebuild sdist + wheel
+`setup.py` honors `KEYRAG_NO_NATIVE=1` to skip the C++ extension. Use it for
+the portable wheel or when reproducing a pure-Python bug.
 
 ---
 
-## 4. Known Honest Caveats (Alpha-Grade)
+## 5. Known caveats (alpha-grade)
 
 | Feature | Caveat |
 |---|---|
@@ -136,32 +145,34 @@ To release v0.2.0, update:
 | Formula OCR | Search-grade, not evidence-grade; confidence-gated by design (`min_confidence`) |
 | Metrics measured on | VMware VM (AMD Ryzen 5 5600X, 4 vCPU, 7.7 GB RAM, Python 3.14) — i5-10300H is design target only |
 | Rephrase ceiling | 0.78 real / 0.25 synthetic; dense-vector fusion stays off after measured trials |
-| Windows native build | Untested; pure-Python fallback covers it perfectly |
+| Windows native build | Untested; pure-Python fallback covers it, and cibuildwheel skips Windows |
 | C++ nanobind | Requires compiler; pure-Python fallback always available, install never fails |
+| Local native wheel | `linux_x86_64` tag is rejected by PyPI; use cibuildwheel for native releases |
 
 ---
 
-## 5. Quick Reference Commands
+## 6. Quick reference
 
 ```bash
-# 1. Build (already done: keyrag-0.1.0.tar.gz + keyrag-0.1.0-py3-none-any.whl)
-python -m build --sdist --outdir /tmp/opencode/keyrag-dist
+# Build release artifacts
+KEYRAG_NO_NATIVE=1 python -m build --outdir dist
 
-# 2. Verify
-twine check /tmp/opencode/keyrag-dist/*
+# Verify metadata
+twine check dist/*
 
-# 3. Install from sdist (builds native auto)
-pip install keyrag-0.1.0.tar.gz
+# Install from sdist (compiles native automatically when possible)
+pip install dist/keyrag-*.tar.gz
 
-# 4. Smoke test in fresh venv
-python3 -c "from keyrag import _native; print(_native.basic_tokens('Hello, WORLD!'))"
+# Pure-Python install
+KEYRAG_NO_NATIVE=1 pip install dist/keyrag-*.tar.gz
 
-# 5. Run golden set evaluation
-python -m keyrag.golden --db data/keyrag.db --queries golden/queries.json
+# CLI
+keyrag --version
+keyrag bench --db bench.db --docs 20 --nodes-per-doc 50
+keyrag golden --db data/keyrag.db --queries golden/queries.json
+keyrag session --db data/keyrag.db --queries golden/queries.json --think-seconds 2
+python -m keyrag.bench --help   # module form still works
 
-# 6. Measure session CPU
-python -m keyrag.session --db data/keyrag.db --queries golden/queries.json --think-seconds 2
-
-# 7. From GitHub (pre-PyPI)
+# From GitHub (pre-release)
 pip install git+https://github.com/SULphurix242/KeyRag.git
 ```

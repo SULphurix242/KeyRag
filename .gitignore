@@ -1,5 +1,7 @@
 *.pdf
 build/
+dist/
+wheelhouse/
 *.egg-info/
 __pycache__/
 *.py[cod]

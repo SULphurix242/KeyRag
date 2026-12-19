@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[pdf,fuzzy,static,dev]"
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Smoke test CLI
+        run: |
+          keyrag --version
+          keyrag bench --db bench.db --docs 5 --nodes-per-doc 10 --per-class 5
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build sdist and pure wheel
+        env:
+          KEYRAG_NO_NATIVE: "1"
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build --outdir dist
+          twine check dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/*

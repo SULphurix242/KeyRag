@@ -4,11 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "keyrag"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Zero-neural hierarchical lexical RAG (SQLite FTS5 waterfall) for books, papers, and web pages"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "KeyRAG contributors" }]
 keywords = ["rag", "retrieval", "bm25", "fts5", "sqlite", "documents", "ocr", "pdf"]
 classifiers = [
@@ -27,17 +28,36 @@ dependencies = []
 [project.urls]
 Homepage = "https://github.com/SULphurix242/KeyRag"
 Repository = "https://github.com/SULphurix242/KeyRag"
+Issues = "https://github.com/SULphurix242/KeyRag/issues"
+Changelog = "https://github.com/SULphurix242/KeyRag/blob/main/CHANGELOG.md"
+
+[project.scripts]
+keyrag = "keyrag.cli:main"
+keyrag-bench = "keyrag.bench:main"
+keyrag-golden = "keyrag.golden:main"
+keyrag-session = "keyrag.session:main"
 
 [project.optional-dependencies]
 pdf = ["PyMuPDF>=1.24"]
 fuzzy = ["rapidfuzz>=3"]
 static = ["numpy>=1.26"]
 arctic = ["numpy>=1.26", "onnxruntime>=1.20"]
-native = ["nanobind"]
-dev = ["pytest>=8"]
+all = ["PyMuPDF>=1.24", "rapidfuzz>=3", "numpy>=1.26", "onnxruntime>=1.20"]
+dev = ["pytest>=8", "build>=1.2", "twine>=5"]
 
 [tool.setuptools.packages.find]
 include = ["keyrag*"]
 
+[tool.setuptools.dynamic]
+version = { attr = "keyrag.__version__" }
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.cibuildwheel]
+build = "cp311-* cp312-* cp313-* cp314-*"
+# Windows native compilation is not exercised by CI; Windows users install
+# from the sdist and get the pure-Python fallback (or build locally).
+skip = ["*-win32", "*-win_amd64", "*-win_arm64", "*-manylinux_i686", "*-musllinux_i686"]
+test-command = "python -c \"import keyrag; from keyrag import _native; print(keyrag.__version__)\""
+test-requires = []
