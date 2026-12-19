@@ -160,6 +160,7 @@ the portable wheel or when reproducing a pure-Python bug.
 | macOS wheels | Not published for 0.1.0; sdist install works on Intel/Apple Silicon and compiles native kernels when Xcode Command Line Tools are present |
 | C++ nanobind | Requires compiler; pure-Python fallback always available, install never fails |
 | Local native wheel | `linux_x86_64` tag is rejected by PyPI; use cibuildwheel for native releases |
+| Benchmark data | Pilot table uses 3 local gitignored PDFs with index-derived queries and naive FTS5/dense baselines; not reproducible from the repo and not a published benchmark claim |
 
 ---
 

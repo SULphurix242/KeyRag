@@ -12,6 +12,8 @@
 - Document harness usage and real-corpus baseline results: KeyRAG 0.9524
   recall@5 / 0.8393 MRR vs raw FTS5 0.5952 / 0.5464, Arctic dense 0.5000 /
   0.4286, and hybrid 0.6667 / 0.5083 (42 queries, 1,007 nodes, top-5).
+  Label these as local pilot results and document the data caveats: 3 local
+  gitignored PDFs, queries derived from the index, naive baselines, small N.
 - Document macOS installation in the README and publishing guide: sdist-only
   install, Xcode Command Line Tools for native kernels, `KEYRAG_NO_NATIVE=1`
   pure-Python override, and the Homebrew venv requirement. Clarify that 0.1.0

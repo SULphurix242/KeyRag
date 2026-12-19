@@ -156,7 +156,11 @@ Storage invariants:
 - Re-ingesting a document replaces its nodes in one transaction.
 - `PRAGMA user_version` tracks schema migrations from day one.
 
-## Comparison against baselines
+## Comparison against baselines (pilot)
+
+> **Status: local pilot, indicative only.** These numbers are a sanity check
+> on a small, non-distributed corpus with naive baselines — not a published
+> benchmark claim. See "Data and methodology caveats" below before citing them.
 
 `keyrag compare` evaluates KeyRAG, raw SQLite FTS5 BM25 over the same leaf
 chunks, and optional dense/hybrid baselines on a golden query set:
@@ -168,22 +172,65 @@ keyrag compare --db data/keyrag.db --queries golden/queries.json \
     --model-dir ~/.cache/keyrag/arctic --dense-backend arctic
 ```
 
-Measured on the 3-document real corpus (42 queries, 1,007 searchable nodes,
-`top_k=5`, reference VM/Python 3.14 host above, rapidfuzz installed):
+Pilot results (2026-12-19, 42 queries, 1,007 searchable nodes, `top_k=5`,
+reference VM/Python 3.14 host, rapidfuzz installed):
 
 | Strategy | recall@5 | MRR | p50 | p95 | Footprint / notes |
 |---|---:|---:|---:|---:|---|
 | **KeyRAG waterfall** | **0.9524** | **0.8393** | 0.98 ms | 7.12 ms | single SQLite DB; no model files |
-| Raw SQLite FTS5 BM25 | 0.5952 | 0.5464 | 0.10 ms | 1.00 ms | same chunks; no keys/tier gating |
-| Arctic Embed XS int8 (dense) | 0.5000 | 0.4286 | 0.67 ms | 1.22 ms | 23 MB model + 1.48 MB vectors (17.6 s build) |
-| Hybrid RRF (FTS5 + dense) | 0.6667 | 0.5083 | 1.00 ms | 3.16 ms | dense timings include query encoding |
+| Raw SQLite FTS5 BM25 | 0.5952 | 0.5464 | 0.10 ms | 1.00 ms | naive OR query; no title weights/prefix/trigram/fuzzy |
+| Arctic Embed XS int8 (dense) | 0.5000 | 0.4286 | 0.67 ms | 1.22 ms | 23 MB model + 1.48 MB vectors (17.6 s build); chunk-level, no rerank |
+| Hybrid RRF (FTS5 + dense) | 0.6667 | 0.5083 | 1.00 ms | 3.16 ms | dense timings include query encoding; excludes model download/build |
 
 Per class, KeyRAG's advantage is in exact IDs (1.0 vs 0.22 dense), typos
 (1.0 vs 0.13), and body phrases (1.0 vs 0.43); all strategies sit at
-0.67–0.78 recall@5 on handwritten paraphrases, which remains the known
-ceiling. Full per-class output and JSON reports:
-`--out report.json`. Use `--download-model potion|arctic --model-dir DIR` to
-fetch a supported local embedder.
+0.67–0.78 recall@5 on the 9 handwritten paraphrases, which remains the known
+ceiling. Full per-class output: `keyrag compare --out report.json`. Use
+`--download-model potion|arctic --model-dir DIR` to fetch a supported local
+embedder.
+
+### Data and methodology caveats
+
+- **Corpus is tiny and not distributed.** The pilot uses 3 local copyrighted
+  PDFs (Bash scripting, engineering mathematics, quantum parallelism):
+  1,143 nodes total / 1,007 searchable, 29,669 extracted keys, 2,366 formula
+  crops, ~10.7 MB SQLite DB. The PDFs and `data/keyrag.db` are gitignored, so
+  the committed `golden/queries.json` (which references that DB) cannot be
+  reproduced from a clean checkout or from PyPI.
+- **Queries are derived from the same index being tested.** `heading` targets
+  are exact `title_path` matches, `exact_id` targets are rare keys extracted
+  from the section, `body_phrase` targets are pulled from the node's own text,
+  and `typo` targets are single-character deletions in that node. Only the 9
+  `rephrase` queries are handwritten. This structurally favors KeyRAG's exact
+  key/title/trigram tiers. Some `exact_id` queries are weak identifiers (short
+  symbols like `AB`, `a2`, or a multi-line code snippet).
+- **Baselines are deliberately naive, not best-in-class.** Raw FTS5 uses
+  default `unicode61` tokenization with an OR of lowercased tokens (no title
+  weighting, prefix, trigram, or fuzzy matching). The dense baseline uses
+  chunk-level Arctic Embed XS int8 without query/passage prefixes, title/parent
+  context, or reranking. A tuned FTS5 or a modern small embedding
+  (`bge-small-en-v1.5`, `e5-small-v2`) hybrid would score higher.
+- **Small sample, clean English technical documents only.** With 42 queries,
+  one query moves recall@5 by ~2.4 points; no confidence intervals are
+  reported. Web noise, OCR garbage, non-English text, and multi-domain
+  personal corpora are not covered.
+- **Latency scope.** Dense timings include per-query encoding after warmup but
+  exclude model download and index construction; KeyRAG timings exclude index
+  construction as well. Runs vary slightly across environments (e.g. optional
+  `rapidfuzz` changes ranking).
+
+**What a credible external benchmark needs:** a frozen, redistributable corpus
+with a build script and DB hash; queries authored independently of key
+extraction (held-out split); tuned FTS5 and dense/hybrid baselines with proper
+model prefixes; answer/citation-level metrics; and a comparison against
+agentic grep / long-context baselines.
+
+To run the same comparison on your own corpus:
+
+```bash
+keyrag golden --build --db my.db --queries my_queries.json
+keyrag compare --db my.db --queries my_queries.json --out report.json
+```
 
 ## Benchmark
 
