@@ -156,74 +156,101 @@ Storage invariants:
 - Re-ingesting a document replaces its nodes in one transaction.
 - `PRAGMA user_version` tracks schema migrations from day one.
 
-## Comparison against baselines (pilot)
+## Benchmark (public corpus)
 
-> **Status: local pilot, indicative only.** These numbers are a sanity check
-> on a small, non-distributed corpus with naive baselines — not a published
-> benchmark claim. See "Data and methodology caveats" below before citing them.
+`keyrag compare` evaluates KeyRAG against raw and tuned SQLite FTS5, a
+single-shot grep baseline, and optional local dense/hybrid baselines on a
+pinned public corpus with a committed manifest
+(`benchmarks/corpus_manifest.json`) and 130 handwritten queries
+(`benchmarks/queries.json`).
 
-`keyrag compare` evaluates KeyRAG, raw SQLite FTS5 BM25 over the same leaf
-chunks, and optional dense/hybrid baselines on a golden query set:
+The corpus is 10 open documents (Python docs for `sqlite3`, `argparse`,
+`unittest`, `logging`; RFCs 9110/8446/8259; two arXiv papers; Sherlock
+Holmes), ingested from pinned URLs: **2,985 nodes / 2,537 searchable**.
+Downloads and the SQLite DB are cached under gitignored `benchmarks/corpus/`;
+the build script verifies every file against the committed SHA-256 and the
+resulting DB hash is recorded (`c7916282…d643e9` for the current corpus).
+`logging` and `sherlock` are held out (24 queries); the other 8 documents form
+the dev split (106 queries). Splits are document-level: no document appears in
+both.
 
 ```bash
-keyrag compare --db data/keyrag.db --queries golden/queries.json
-# Optional dense + hybrid baselines (downloads model once):
-keyrag compare --db data/keyrag.db --queries golden/queries.json \
-    --model-dir ~/.cache/keyrag/arctic --dense-backend arctic
+# Optional: compare auto-builds benchmarks/corpus/keyrag.db if missing.
+python scripts/build_bench_corpus.py
+keyrag compare --corpus benchmarks/corpus --queries benchmarks/queries.json \
+    --out report.json
+# Dense/hybrid baselines (downloads a ~34 MB quantized ONNX model once):
+keyrag compare --corpus benchmarks/corpus --queries benchmarks/queries.json \
+    --model-dir ~/.cache/keyrag/bge --dense-backend bge --download-model bge
 ```
 
-Pilot results (2026-12-19, 42 queries, 1,007 searchable nodes, `top_k=5`,
-reference VM/Python 3.14 host, rapidfuzz installed):
+Results (2026-12-19, `top_k=5`, 130 queries, reference VM/Python 3.14 host,
+95% bootstrap CIs with 1,000 resamples and seed 0; BGE =
+`bge-small-en-v1.5` int8 ONNX, E5 = `e5-small-v2` int8 ONNX):
 
-| Strategy | recall@5 | MRR | p50 | p95 | Footprint / notes |
-|---|---:|---:|---:|---:|---|
-| **KeyRAG waterfall** | **0.9524** | **0.8393** | 0.98 ms | 7.12 ms | single SQLite DB; no model files |
-| Raw SQLite FTS5 BM25 | 0.5952 | 0.5464 | 0.10 ms | 1.00 ms | naive OR query; no title weights/prefix/trigram/fuzzy |
-| Arctic Embed XS int8 (dense) | 0.5000 | 0.4286 | 0.67 ms | 1.22 ms | 23 MB model + 1.48 MB vectors (17.6 s build); chunk-level, no rerank |
-| Hybrid RRF (FTS5 + dense) | 0.6667 | 0.5083 | 1.00 ms | 3.16 ms | dense timings include query encoding; excludes model download/build |
+| Strategy | recall@5 [95% CI] | MRR [95% CI] | p50 / p95 |
+|---|---:|---:|---:|
+| **KeyRAG waterfall** | 0.7846 [0.7154, 0.8538] | 0.5832 [0.5088, 0.6565] | 3.7 / 9.3 ms |
+| Raw SQLite FTS5 BM25 | 0.8154 [0.7462, 0.8769] | 0.6788 [0.6044, 0.7485] | 1.4 / 2.8 ms |
+| Tuned FTS5 (title 3×, prefix, trigram) | 0.8077 [0.7385, 0.8769] | 0.7006 [0.6314, 0.7686] | 5.1 / 11.0 ms |
+| Grep (single-shot) | 0.8077 [0.7385, 0.8769] | 0.6337 [0.5613, 0.7032] | 4.7 / 9.0 ms |
+| BGE-small dense | **0.8923** [0.8385, 0.9462] | 0.7605 [0.6994, 0.8223] | 13.5 / 19.6 ms |
+| BGE-small hybrid RRF | 0.8769 [0.8154, 0.9308] | 0.7563 [0.6910, 0.8188] | 25.8 / 45.5 ms |
+| E5-small dense | 0.8692 [0.8154, 0.9308] | 0.7482 [0.6821, 0.8136] | 7.6 / 14.5 ms |
+| E5-small hybrid RRF | 0.8692 [0.8077, 0.9231] | **0.7736** [0.7077, 0.8326] | 18.2 / 38.2 ms |
 
-Per class, KeyRAG's advantage is in exact IDs (1.0 vs 0.22 dense), typos
-(1.0 vs 0.13), and body phrases (1.0 vs 0.43); all strategies sit at
-0.67–0.78 recall@5 on the 9 handwritten paraphrases, which remains the known
-ceiling. Full per-class output: `keyrag compare --out report.json`. Use
-`--download-model potion|arctic --model-dir DIR` to fetch a supported local
-embedder.
+Dev vs. held-out documents (recall@5 / MRR):
 
-### Data and methodology caveats
+| Strategy | dev (n=106) | holdout (n=24) |
+|---|---:|---:|
+| KeyRAG | 0.7453 / 0.5561 | 0.9583 / 0.7028 |
+| Raw FTS5 | 0.8302 / 0.6785 | 0.7500 / 0.6806 |
+| Tuned FTS5 | 0.8113 / 0.7028 | 0.7917 / 0.6910 |
+| Grep | 0.8208 / 0.6145 | 0.7500 / 0.7188 |
+| BGE dense | 0.8962 / 0.7586 | 0.8750 / 0.7687 |
+| BGE hybrid | 0.8868 / 0.7558 | 0.8333 / 0.7583 |
+| E5 dense | 0.8962 / 0.7541 | 0.7500 / 0.7222 |
+| E5 hybrid | 0.8774 / 0.7799 | 0.8333 / 0.7458 |
 
-- **Corpus is tiny and not distributed.** The pilot uses 3 local copyrighted
-  PDFs (Bash scripting, engineering mathematics, quantum parallelism):
-  1,143 nodes total / 1,007 searchable, 29,669 extracted keys, 2,366 formula
-  crops, ~10.7 MB SQLite DB. The PDFs and `data/keyrag.db` are gitignored, so
-  the committed `golden/queries.json` (which references that DB) cannot be
-  reproduced from a clean checkout or from PyPI.
-- **Queries are derived from the same index being tested.** `heading` targets
-  are exact `title_path` matches, `exact_id` targets are rare keys extracted
-  from the section, `body_phrase` targets are pulled from the node's own text,
-  and `typo` targets are single-character deletions in that node. Only the 9
-  `rephrase` queries are handwritten. This structurally favors KeyRAG's exact
-  key/title/trigram tiers. Some `exact_id` queries are weak identifiers (short
-  symbols like `AB`, `a2`, or a multi-line code snippet).
-- **Baselines are deliberately naive, not best-in-class.** Raw FTS5 uses
-  default `unicode61` tokenization with an OR of lowercased tokens (no title
-  weighting, prefix, trigram, or fuzzy matching). The dense baseline uses
-  chunk-level Arctic Embed XS int8 without query/passage prefixes, title/parent
-  context, or reranking. A tuned FTS5 or a modern small embedding
-  (`bge-small-en-v1.5`, `e5-small-v2`) hybrid would score higher.
-- **Small sample, clean English technical documents only.** With 42 queries,
-  one query moves recall@5 by ~2.4 points; no confidence intervals are
-  reported. Web noise, OCR garbage, non-English text, and multi-domain
-  personal corpora are not covered.
-- **Latency scope.** Dense timings include per-query encoding after warmup but
-  exclude model download and index construction; KeyRAG timings exclude index
-  construction as well. Runs vary slightly across environments (e.g. optional
-  `rapidfuzz` changes ranking).
+**What this says:** KeyRAG is not the best retriever on this benchmark yet.
+Its one clear class win is typo queries (recall@5 1.00 vs 0.43 for tuned
+FTS5/grep and 0.86 for BGE dense); FTS5 and dense models beat it overall and on
+identifiers/headings, and dense is strongest overall. The holdout split
+flatters KeyRAG because many held-out targets are whole Sherlock stories
+(dozens of chunks each), so treat dev as the informative split. KeyRAG is the
+only strategy that needs no model file, and its p95 (9.3 ms) is below dense
+inference (19.6 ms), though dense index construction (~92 s) is excluded.
+These results are the direct motivation for the M2 roadmap items (gated
+semantic fallback, fielded BM25, code-aware tokenization, reranking).
 
-**What a credible external benchmark needs:** a frozen, redistributable corpus
-with a build script and DB hash; queries authored independently of key
-extraction (held-out split); tuned FTS5 and dense/hybrid baselines with proper
-model prefixes; answer/citation-level metrics; and a comparison against
-agentic grep / long-context baselines.
+### Benchmark caveats
+
+- **Section-level targets are generous.** A query is a hit anywhere in the
+  matching section: the median target set is 3 nodes, but the largest is 70
+  (a Sherlock story). The holdout split is only 2 documents / 24 queries.
+- **Queries are handwritten but authored by this project.** They were written
+  from document headings/prose independently of KeyRAG's key extraction, not
+  by an external annotator.
+- **Baselines are strong but not exhaustively tuned.** Dense models use the
+  correct query/passage prefixes with int8 ONNX, but there is no reranker and
+  the hybrid uses one fixed RRF weighting. Dense index build (~92–96 s here)
+  is pure-Python WordPiece tokenization over 2,537 chunks; query latency
+  includes encoding but not the build.
+- **Answer metrics are a pipeline smoke test.** A deterministic extractive
+  answerer produces valid-citation rate 1.0, unsupported-claim rate 0.0, and
+  ~1,352 context tokens / ~56 answer tokens per query. That checks citation
+  plumbing, not the faithfulness of a real LLM.
+- **Scope.** English technical docs and prose only; PDF text via PyMuPDF; no
+  OCR garbage, non-English text, or multi-domain personal corpora.
+
+### Earlier local pilot (superseded)
+
+An earlier comparison used 3 local, non-distributed copyrighted PDFs with 42
+queries mostly derived from the index being tested and naive baselines
+(KeyRAG 0.9524 recall@5 vs raw FTS5 0.5952, Arctic dense 0.5000, hybrid
+0.6667). It is superseded by the public benchmark above and kept only in
+`CHANGELOG.md`/git history: the corpus cannot be redistributed, and its setup
+structurally favored KeyRAG.
 
 To run the same comparison on your own corpus:
 
@@ -386,6 +413,8 @@ keyrag/
   query.py       exact-ID extraction, waterfall, RRF, context assembly
   llm_bridge.py  evidence packets, BYOK chat client, citation validation
   bench.py       synthetic corpus + recall/latency harness
-  compare.py     raw FTS5 / dense / hybrid baseline comparison
+  compare.py       FTS5/grep/dense/hybrid baseline comparison + CIs
+  bench_corpus.py  pinned public benchmark corpus builder
+  onnx_embedder.py optional BGE/E5 ONNX dense baselines
 tests/
 ```

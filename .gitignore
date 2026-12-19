@@ -12,3 +12,6 @@ __pycache__/
 *.db-shm
 bench*.json
 data/
+
+# Generated benchmark corpus (raw downloads + SQLite DB)
+benchmarks/corpus/

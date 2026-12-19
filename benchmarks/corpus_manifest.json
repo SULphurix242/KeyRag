@@ -1,0 +1,106 @@
+{
+  "description": "Pinned open-access benchmark corpus for KeyRAG. Run scripts/build_bench_corpus.py to download, verify, and ingest.",
+  "version": 1,
+  "documents": [
+    {
+      "doc_id": "sqlite3",
+      "title": "Python 3.12 sqlite3 documentation",
+      "source_type": "web",
+      "url": "https://docs.python.org/3.12/library/sqlite3.html",
+      "filename": "sqlite3.html",
+      "sha256": "8e3ed97947283c080f0d25adc18b9c17d781b234d3a514883256536aaeb6c685",
+      "split": "dev",
+      "license": "PSF-2.0"
+    },
+    {
+      "doc_id": "argparse",
+      "title": "Python 3.12 argparse documentation",
+      "source_type": "web",
+      "url": "https://docs.python.org/3.12/library/argparse.html",
+      "filename": "argparse.html",
+      "sha256": "d6244fa2903211c46520a6b057acc54d4130e31406ddea0865eb07c476efca40",
+      "split": "dev",
+      "license": "PSF-2.0"
+    },
+    {
+      "doc_id": "unittest",
+      "title": "Python 3.12 unittest documentation",
+      "source_type": "web",
+      "url": "https://docs.python.org/3.12/library/unittest.html",
+      "filename": "unittest.html",
+      "sha256": "7b9280ca8bf1169098346c300cb2bfa3a031daca44486ef956e764ba93d9f07c",
+      "split": "dev",
+      "license": "PSF-2.0"
+    },
+    {
+      "doc_id": "logging",
+      "title": "Python 3.12 logging documentation",
+      "source_type": "web",
+      "url": "https://docs.python.org/3.12/library/logging.html",
+      "filename": "logging.html",
+      "sha256": "4d81a30051f5506a0710896ee4e8e0d5e5b0bba1d1e290909306f1ad663ded78",
+      "split": "holdout",
+      "license": "PSF-2.0"
+    },
+    {
+      "doc_id": "rfc9110",
+      "title": "RFC 9110: HTTP Semantics",
+      "source_type": "web",
+      "url": "https://www.rfc-editor.org/rfc/rfc9110.txt",
+      "filename": "rfc9110.txt",
+      "sha256": "21c1cdce6ab0e5509b04d84a28000836c7a087cf786efe6f04877ebfff47232a",
+      "split": "dev",
+      "license": "IETF-Trust"
+    },
+    {
+      "doc_id": "rfc8446",
+      "title": "RFC 8446: The Transport Layer Security (TLS) Protocol Version 1.3",
+      "source_type": "web",
+      "url": "https://www.rfc-editor.org/rfc/rfc8446.txt",
+      "filename": "rfc8446.txt",
+      "sha256": "47871bc8820a2c3b6ea89f061055577058862cf543686b82d10131239702b3bd",
+      "split": "dev",
+      "license": "IETF-Trust"
+    },
+    {
+      "doc_id": "rfc8259",
+      "title": "RFC 8259: The JavaScript Object Notation (JSON) Data Interchange Format",
+      "source_type": "web",
+      "url": "https://www.rfc-editor.org/rfc/rfc8259.txt",
+      "filename": "rfc8259.txt",
+      "sha256": "61a5378f4255c720beb2a4b4a63b29540147c140f36988bf086291989b4cd2d7",
+      "split": "dev",
+      "license": "IETF-Trust"
+    },
+    {
+      "doc_id": "sherlock",
+      "title": "The Adventures of Sherlock Holmes",
+      "source_type": "book",
+      "url": "https://www.gutenberg.org/files/1661/1661-0.txt",
+      "filename": "sherlock.txt",
+      "sha256": "b9c105a5c0cf9fcb37c7d0211658851ed56074519c9455d15e20f04c0c5a3174",
+      "split": "holdout",
+      "license": "Public-Domain"
+    },
+    {
+      "doc_id": "attention",
+      "title": "Attention Is All You Need",
+      "source_type": "paper",
+      "url": "https://arxiv.org/pdf/1706.03762",
+      "filename": "attention.pdf",
+      "sha256": "bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697",
+      "split": "dev",
+      "license": "arXiv"
+    },
+    {
+      "doc_id": "rag",
+      "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+      "source_type": "paper",
+      "url": "https://arxiv.org/pdf/2005.11401",
+      "filename": "rag.pdf",
+      "sha256": "23e3249e9a1e75418d82efecab0ea8c4d033b89c93742f63208d47ce01f21233",
+      "split": "dev",
+      "license": "arXiv"
+    }
+  ]
+}

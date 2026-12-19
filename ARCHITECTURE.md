@@ -284,15 +284,20 @@ SELECT ... FROM formula_fts MATCH 'integral' ORDER BY bm25(formula_fts, 2.0, 1.0
 
 ---
 
-## 7. Golden Set Evaluation (`keyrag/golden.py`)
+## 7. Golden Set and Benchmark Evaluation (`golden.py`, `compare.py`, `bench_corpus.py`)
 
-- **42 real-corpus queries** across 5 classes (from 3 PDFs):
-  - exact_id: rarest indexed key in section
-  - heading: section title match
-  - body_phrase: rare 4-word window from mid-body
-  - typo: one-letter deletion of rare long word
-  - rephrase: handwritten paraphrase (vocabulary gap)
-- **Recall@5 and MRR** per class
+- **Legacy golden set**: 42 queries across 5 classes from 3 local (non-distributed)
+  PDFs: exact_id, heading, body_phrase, typo, and handwritten rephrase.
+- **Public benchmark**: 130 handwritten queries over 10 pinned open documents
+  (Python docs, RFCs, arXiv papers, Sherlock Holmes). `benchmarks/corpus_manifest.json`
+  pins URLs + SHA-256; `scripts/build_bench_corpus.py` verifies downloads and
+  builds a deterministic SQLite DB. Targets are section substrings resolved
+  against `nodes.title_path`; the split is document-level (logging/sherlock held out).
+- **Metrics**: recall@5 and MRR with bootstrap 95% CIs, per class and per split.
+- **Baselines in `compare.py`**: raw FTS5 BM25, tuned fielded FTS5 (title weight,
+  prefix, trigram, RRF), single-shot grep, BGE/E5 int8 ONNX dense, and RRF hybrid.
+- **Answer smoke metrics**: valid citation rate, lexical claim support,
+  context/answer token counts (extractive answerer or injected answer function).
 - **Synthetic benchmark**: 100k nodes, p95 = 9.5 ms, all SLOs met
 
 ---

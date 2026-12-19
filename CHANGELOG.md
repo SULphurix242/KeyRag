@@ -2,14 +2,26 @@
 
 ## Unreleased
 
+- Add the reproducible public benchmark for M1: a pinned 10-document corpus
+  (`benchmarks/corpus_manifest.json` + `scripts/build_bench_corpus.py`, with
+  download SHA-256 verification and a deterministic DB), 130 handwritten
+  queries split by document into dev (106) and holdout (24), and committed
+  summary reports under `benchmarks/results/`.
+- Upgrade `keyrag compare`: bootstrap 95% CIs, per-class and per-split
+  breakdowns, tuned FTS5 (title weighting/prefix/trigram RRF), single-shot grep,
+  BGE/E5 int8 ONNX dense baselines with correct prefixes, hybrid RRF,
+  answer/citation smoke metrics (valid citation rate, unsupported claim rate,
+  tokens), `--corpus` auto-build, and `--summary-only` reports.
+- Publish the first public benchmark numbers: BGE-small dense 0.8923 recall@5 /
+  0.7605 MRR, E5-small hybrid 0.8692 / 0.7736, raw FTS5 0.8154 / 0.6788, tuned
+  FTS5 0.8077 / 0.7006, grep 0.8077 / 0.6337, KeyRAG 0.7846 / 0.5832 (130
+  queries, 2,537 searchable nodes, top-5). KeyRAG's only clear class win is
+  typos; this supersedes the earlier pilot and motivates M2.
 - Add `KeyRAG` high-level in-process facade (`from keyrag import KeyRAG`) for
   agent-harness integration: `add_text`/`add_html`/`add_file`, `retrieve()`
   returning prompt-ready context + citations + JSON-serializable payload, and
   optional `answer()` with the existing LLM bridge.
-- Add `keyrag compare` / `keyrag-compare`: baseline comparison of KeyRAG vs raw
-  SQLite FTS5 BM25, optional local dense embeddings (potion static or Arctic
-  Embed XS), and a hybrid RRF baseline on the golden query set.
-- Document harness usage and real-corpus baseline results: KeyRAG 0.9524
+- Document harness usage and the earlier pilot results (superseded by the public benchmark above): KeyRAG 0.9524
   recall@5 / 0.8393 MRR vs raw FTS5 0.5952 / 0.5464, Arctic dense 0.5000 /
   0.4286, and hybrid 0.6667 / 0.5083 (42 queries, 1,007 nodes, top-5).
   Label these as local pilot results and document the data caveats: 3 local

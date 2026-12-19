@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
 
     db = KeyRAGDB(args.db)
     try:
-        queries = load_golden_queries(args.queries)
+        queries = load_golden_queries(args.queries, db)
         report = measure_reading_session(
             db,
             queries,

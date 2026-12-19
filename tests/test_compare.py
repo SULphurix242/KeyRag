@@ -1,13 +1,20 @@
 import pytest
 
+import json
+
 from keyrag.compare import (
     FTS5Baseline,
+    GrepBaseline,
+    TunedFTS5Baseline,
+    _bootstrap_interval,
+    evaluate_answers,
     evaluate_fts5,
     evaluate_keyrag,
     run_comparison,
+    score_answer,
 )
 from keyrag.db import KeyRAGDB
-from keyrag.golden import GoldenQuery
+from keyrag.golden import GoldenQuery, load_golden_queries
 from keyrag.ingest import ingest_text
 
 
@@ -72,8 +79,9 @@ def test_keyrag_evaluator(sample_db):
 
 def test_compare_without_embedder(sample_db):
     report = run_comparison(sample_db, _queries(), top_k=2)
-    assert set(report["results"]) == {"keyrag", "fts5"}
+    assert set(report["results"]) == {"keyrag", "fts5", "fts5_tuned", "grep"}
     assert "dense_index" not in report
+    assert report["answers"]["answerer"] == "extractive"
 
 
 def test_compare_with_dense_and_hybrid(sample_db):
@@ -91,7 +99,116 @@ def test_compare_with_dense_and_hybrid(sample_db):
     report = run_comparison(
         sample_db, _queries(), top_k=2, embedder=FakeEmbedder(), dense_backend="fake"
     )
-    assert set(report["results"]) == {"keyrag", "fts5", "dense", "hybrid"}
+    assert set(report["results"]) == {
+        "keyrag",
+        "fts5",
+        "fts5_tuned",
+        "grep",
+        "dense",
+        "hybrid",
+    }
     assert report["dense_index"]["backend"] == "fake"
     assert report["dense_index"]["vectors"] == 2
     assert report["dense_index"]["dim"] == 2
+
+
+def test_tuned_fts5_and_grep(sample_db):
+    tuned = TunedFTS5Baseline(sample_db)
+    grep = GrepBaseline(sample_db)
+    try:
+        assert tuned.nodes == 2
+        assert "demo:000001" in tuned.search("MLFQ scheduler", top_k=2)
+        assert "demo:000001" in tuned.search("schedul*", top_k=2)
+        assert "net:000001" in grep.search("OSPF link state", top_k=2)
+    finally:
+        tuned.close()
+        grep.close()
+
+
+def test_bootstrap_interval_and_split_metrics(sample_db):
+    interval = _bootstrap_interval([0.0, 1.0, 1.0, 0.0], resamples=200, seed=7)
+    assert 0.0 <= interval[0] <= interval[1] <= 1.0
+    split_queries = [
+        GoldenQuery(
+            qid="a",
+            doc_id="demo",
+            query_class="body_phrase",
+            query="MLFQ scheduler quantum timers",
+            targets=["demo:000001"],
+            split="dev",
+        ),
+        GoldenQuery(
+            qid="b",
+            doc_id="net",
+            query_class="body_phrase",
+            query="OSPF link state advertisements",
+            targets=["net:000001"],
+            split="holdout",
+        ),
+    ]
+    report = evaluate_keyrag(sample_db, split_queries, top_k=2, bootstrap=100)
+    assert report["by_split"]["dev"]["n"] == 1
+    assert report["by_split"]["holdout"]["n"] == 1
+    assert "recall@2_ci95" in report["overall"]
+
+
+def test_load_queries_with_target_section(sample_db, tmp_path):
+    path = tmp_path / "queries.json"
+    path.write_text(
+        json.dumps(
+            {
+                "queries": [
+                    {
+                        "id": "q1",
+                        "doc_id": "demo",
+                        "class": "natural",
+                        "query": "scheduler bursts",
+                        "target_section": "Scheduling",
+                        "split": "dev",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    queries = load_golden_queries(path, sample_db)
+    assert queries[0].targets == ["demo:000001"]
+    assert queries[0].split == "dev"
+
+
+def test_answer_citation_metrics(sample_db):
+    class Packet:
+        node_id = "demo:000001"
+        title_path = "Scheduling"
+        snippet = "MLFQ scheduler uses quantum timers and bursts."
+        summary = ""
+        parent_summary = ""
+        doc_title = "Demo"
+        source_type = "web"
+        page_start = None
+        page_end = None
+
+    metrics = score_answer(
+        "scheduler",
+        "The MLFQ scheduler uses quantum timers.. [demo:000001].",
+        [Packet()],
+    )
+    assert metrics["valid_citations"] == 1
+    assert metrics["claims_total"] == 1
+    assert metrics["claims_cited"] == 1
+    assert metrics["claims_supported"] == 1
+
+    good = evaluate_answers(sample_db, _queries(), top_k=2)
+    assert good["answerer"] == "extractive"
+    assert good["overall"]["valid_citation_rate"] == 1.0
+    assert good["overall"]["unsupported_claim_rate"] == 0.0
+    assert good["overall"]["context_tokens_mean"] > 0
+
+    def fabricated_answer(query, packets):
+        return "Penguins have unexpectedly replaced the scheduler in this deployment [demo:999999]."
+
+    bad = evaluate_answers(sample_db, _queries(), top_k=2, answer_fn=fabricated_answer)
+    assert bad["answerer"] == "custom"
+    assert bad["overall"]["valid_citation_rate"] == 0.0
+    assert bad["overall"]["unsupported_claim_rate"] == 1.0
+    assert bad["overall"]["citation_coverage"] == 0.0

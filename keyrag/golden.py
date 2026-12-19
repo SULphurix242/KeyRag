@@ -50,6 +50,7 @@ class GoldenQuery:
     targets: list[str]
     section: str = ""
     notes: str = ""
+    split: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -60,6 +61,7 @@ class GoldenQuery:
             "targets": self.targets,
             "section": self.section,
             "notes": self.notes,
+            "split": self.split,
         }
 
 
@@ -238,20 +240,71 @@ def build_golden_queries(
     return queries, skipped
 
 
-def load_golden_queries(path: str | Path) -> list[GoldenQuery]:
+def _resolve_section_targets(
+    db: KeyRAGDB, doc_id: str, sections: list[str]
+) -> list[str]:
+    targets: set[str] = set()
+    for section in sections:
+        escaped = section.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        rows = db.conn.execute(
+            "SELECT n.node_id FROM nodes n JOIN documents d ON d.doc_pk = n.doc_pk"
+            " WHERE d.doc_id = ? AND n.searchable = 1"
+            " AND n.title_path LIKE ? ESCAPE '\\'"
+            " ORDER BY n.order_index",
+            (doc_id, f"%{escaped}%"),
+        ).fetchall()
+        targets.update(str(row[0]) for row in rows)
+    return sorted(targets)
+
+
+def load_golden_queries(
+    path: str | Path, db: KeyRAGDB | None = None
+) -> list[GoldenQuery]:
+    """Load golden/benchmark queries from JSON.
+
+    Accepts either a bare list (legacy golden format) or an object with a
+    ``queries`` list. Benchmark queries may specify ``target_section`` /
+    ``target_sections`` anchors instead of explicit node IDs; those require
+    ``db`` so targets can be resolved against the indexed corpus.
+    """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    return [
-        GoldenQuery(
-            qid=str(item["id"]),
-            doc_id=str(item.get("doc_id", "")),
-            query_class=str(item["class"]),
-            query=str(item["query"]),
-            targets=[str(t) for t in item["targets"]],
-            section=str(item.get("section", "")),
-            notes=str(item.get("notes", "")),
+    items = data.get("queries", []) if isinstance(data, dict) else data
+    queries: list[GoldenQuery] = []
+    for item in items:
+        targets = [str(t) for t in item.get("targets", [])]
+        section = str(item.get("section", ""))
+        if not targets:
+            sections: list[str] = []
+            if item.get("target_section"):
+                sections.append(str(item["target_section"]))
+            sections.extend(str(s) for s in item.get("target_sections", []) or [])
+            if not sections:
+                raise ValueError(f"Query {item.get('id')!r} has no targets or target_section")
+            if db is None:
+                raise ValueError(
+                    f"Query {item.get('id')!r} uses target_section and needs a database"
+                )
+            doc_id = str(item.get("doc_id", ""))
+            targets = _resolve_section_targets(db, doc_id, sections)
+            if not targets:
+                raise ValueError(
+                    f"Query {item.get('id')!r}: target_section {sections!r} matched"
+                    f" no searchable nodes in doc {doc_id!r}"
+                )
+            section = section or sections[0]
+        queries.append(
+            GoldenQuery(
+                qid=str(item["id"]),
+                doc_id=str(item.get("doc_id", "")),
+                query_class=str(item["class"]),
+                query=str(item["query"]),
+                targets=targets,
+                section=section,
+                notes=str(item.get("notes", "")),
+                split=str(item.get("split", "")),
+            )
         )
-        for item in data
-    ]
+    return queries
 
 
 def _percentile(values: list[float], pct: float) -> float:
@@ -366,7 +419,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"skipped: {item}")
             report: dict[str, Any] = {"built": len(queries), "skipped": skipped}
         else:
-            queries = load_golden_queries(args.queries)
+            queries = load_golden_queries(args.queries, db)
             config_kwargs: dict[str, Any] = {}
             static_info = None
             if args.static_model_dir:

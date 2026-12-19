@@ -5,11 +5,11 @@
 
 ## M1 — Evaluation foundation (Week 1)
 
-- [ ] `scripts/build_bench_corpus.py`: download pinned open corpus (Python docs, RFCs, 2–3 arXiv papers, 1 public-domain book), ingest with KeyRAG, record URLs + DB SHA256.
-- [ ] `benchmarks/queries.json`: ~120–150 handwritten queries authored independently of key extraction; targets by section; hold out 2 docs for generalization.
-- [ ] Upgrade `keyrag/compare.py`: bootstrap 95% CIs, per-class breakdown, answer/citation metrics (valid citation rate, unsupported claim rate, tokens/answer).
-- [ ] Tuned baselines: FTS5 with title weights/prefix/trigram; `bge-small`/`e5-small` ONNX dense + hybrid; agentic-grep baseline.
-- [ ] One-command report: `keyrag compare --corpus ... --queries ...`.
+- [x] `scripts/build_bench_corpus.py`: download pinned open corpus (Python docs, RFCs, 2–3 arXiv papers, 1 public-domain book), ingest with KeyRAG, record URLs + DB SHA256.
+- [x] `benchmarks/queries.json`: ~120–150 handwritten queries authored independently of key extraction; targets by section; hold out 2 docs for generalization.
+- [x] Upgrade `keyrag/compare.py`: bootstrap 95% CIs, per-class breakdown, answer/citation metrics (valid citation rate, unsupported claim rate, tokens/answer).
+- [x] Tuned baselines: FTS5 with title weights/prefix/trigram; `bge-small`/`e5-small` ONNX dense + hybrid; agentic-grep baseline.
+- [x] One-command report: `keyrag compare --corpus ... --queries ...`.
 
 **Exit:** numbers reproducible on a clean checkout; 2-doc holdout reported; current pilot table demoted.
 
