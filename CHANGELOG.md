@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Document macOS installation in the README and publishing guide: sdist-only
+  install, Xcode Command Line Tools for native kernels, `KEYRAG_NO_NATIVE=1`
+  pure-Python override, and the Homebrew venv requirement. Clarify that 0.1.0
+  publishes Linux wheels only.
+
 ## 0.1.0 — 2026-12-19
 
 Initial public release.

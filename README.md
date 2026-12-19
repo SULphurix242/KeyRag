@@ -24,11 +24,43 @@ C++ compiler and `nanobind` are available; otherwise the pure-Python fallbacks
 are used and installation still succeeds. Set `KEYRAG_NO_NATIVE=1` to force a
 pure-Python install.
 
-For development from a checkout:
+### Platform notes
+
+**Linux** — Prebuilt manylinux and musllinux wheels (CPython 3.11–3.14,
+x86_64) are published to PyPI, so `pip install keyrag` needs no compiler.
+
+**macOS** — macOS installs from the sdist (no prebuilt wheel is published yet).
+Intel and Apple Silicon are supported on Python 3.11–3.14:
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate   # needed for Homebrew Python
+xcode-select --install                               # optional; enables native kernels
+python -m pip install keyrag
+```
+
+- With the Xcode Command Line Tools installed (`clang++` / `c++`), the optional
+  C++ kernels compile automatically during `pip install`.
+- Without them, `setup.py` detects that no compiler is available and installs
+  the pure-Python fallbacks. To skip compilation explicitly (or if a native
+  build fails on an unusual toolchain), run:
+
+  ```bash
+  KEYRAG_NO_NATIVE=1 python -m pip install keyrag
+  ```
+
+- For editable development installs, use the same venv and
+  `python -m pip install -e ".[pdf,fuzzy,dev]"`, then `python -m pytest -q`.
+
+**Windows** — Installs from the sdist; native compilation is untested there, so
+the pure-Python fallback is used. Set `KEYRAG_NO_NATIVE=1` to skip the compiler
+probe entirely.
+
+### Development from a checkout (any OS)
 
 ```bash
 git clone https://github.com/SULphurix242/KeyRag.git
 cd KeyRag
+python -m venv .venv && source .venv/bin/activate
 python -m pip install -e ".[pdf,fuzzy,dev]"
 python -m pytest -q
 ```

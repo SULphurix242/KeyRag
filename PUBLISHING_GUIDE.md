@@ -78,9 +78,11 @@ dependencies.
 
 ### 3.1 Automated release (recommended)
 
-`.github/workflows/release.yml` builds the sdist, builds manylinux/macOS
-wheels with cibuildwheel, and publishes via **PyPI Trusted Publishing** when a
-`v*` tag is pushed:
+`.github/workflows/release.yml` builds the sdist, builds manylinux and
+musllinux wheels with cibuildwheel, and publishes via **PyPI Trusted
+Publishing** when a `v*` tag is pushed. macOS and Windows users install from
+the sdist (native kernels compile locally when a compiler is present, else the
+pure-Python fallback is used):
 
 ```bash
 git tag v0.1.0
@@ -119,9 +121,18 @@ sdist and pure wheel, and runs `twine check` on every push/PR.
 
 ### 4.2 Prebuilt native wheels
 
-`[tool.cibuildwheel]` in `pyproject.toml` targets cp311–cp314. To extend the
-matrix (for example Windows, once native compilation is verified there), edit
-the `skip` list and the release workflow's `matrix.os`.
+`[tool.cibuildwheel]` in `pyproject.toml` targets cp311–cp314 on Linux
+(`manylinux` + `musllinux`, x86_64). To add macOS wheels, add `macos-13`
+(Intel) and/or `macos-14` (Apple Silicon) to the release workflow's
+`matrix.os`. Note that the macOS job was disabled for v0.1.0 because the
+private repository's runner was cancelled while queued; re-enable it only once
+a macOS runner is available. For Windows, verify native compilation and adjust
+the `skip` list before enabling it.
+
+macOS builds produced by cibuildwheel use standard `macosx_*` tags accepted by
+PyPI. Locally built macOS wheels are also uploadable, but building both
+architectures requires running on both runner types (or cross-compiling with
+`ARCHFLAGS`).
 
 ### 4.3 Version bumping
 
@@ -146,6 +157,7 @@ the portable wheel or when reproducing a pure-Python bug.
 | Metrics measured on | VMware VM (AMD Ryzen 5 5600X, 4 vCPU, 7.7 GB RAM, Python 3.14) — i5-10300H is design target only |
 | Rephrase ceiling | 0.78 real / 0.25 synthetic; dense-vector fusion stays off after measured trials |
 | Windows native build | Untested; pure-Python fallback covers it, and cibuildwheel skips Windows |
+| macOS wheels | Not published for 0.1.0; sdist install works on Intel/Apple Silicon and compiles native kernels when Xcode Command Line Tools are present |
 | C++ nanobind | Requires compiler; pure-Python fallback always available, install never fails |
 | Local native wheel | `linux_x86_64` tag is rejected by PyPI; use cibuildwheel for native releases |
 
@@ -165,6 +177,13 @@ pip install dist/keyrag-*.tar.gz
 
 # Pure-Python install
 KEYRAG_NO_NATIVE=1 pip install dist/keyrag-*.tar.gz
+
+# macOS (from PyPI; uses Xcode Command Line Tools if installed)
+xcode-select --install
+python3 -m venv .venv && source .venv/bin/activate
+python -m pip install keyrag
+# force pure-Python on macOS
+KEYRAG_NO_NATIVE=1 python -m pip install keyrag
 
 # CLI
 keyrag --version
