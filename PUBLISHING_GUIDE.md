@@ -190,6 +190,7 @@ keyrag --version
 keyrag bench --db bench.db --docs 20 --nodes-per-doc 50
 keyrag golden --db data/keyrag.db --queries golden/queries.json
 keyrag session --db data/keyrag.db --queries golden/queries.json --think-seconds 2
+keyrag compare --db data/keyrag.db --queries golden/queries.json
 python -m keyrag.bench --help   # module form still works
 
 # From GitHub (pre-release)

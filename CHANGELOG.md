@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add `KeyRAG` high-level in-process facade (`from keyrag import KeyRAG`) for
+  agent-harness integration: `add_text`/`add_html`/`add_file`, `retrieve()`
+  returning prompt-ready context + citations + JSON-serializable payload, and
+  optional `answer()` with the existing LLM bridge.
+- Add `keyrag compare` / `keyrag-compare`: baseline comparison of KeyRAG vs raw
+  SQLite FTS5 BM25, optional local dense embeddings (potion static or Arctic
+  Embed XS), and a hybrid RRF baseline on the golden query set.
+- Document harness usage and real-corpus baseline results: KeyRAG 0.9524
+  recall@5 / 0.8393 MRR vs raw FTS5 0.5952 / 0.5464, Arctic dense 0.5000 /
+  0.4286, and hybrid 0.6667 / 0.5083 (42 queries, 1,007 nodes, top-5).
 - Document macOS installation in the README and publishing guide: sdist-only
   install, Xcode Command Line Tools for native kernels, `KEYRAG_NO_NATIVE=1`
   pure-Python override, and the Homebrew venv requirement. Clarify that 0.1.0

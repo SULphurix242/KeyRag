@@ -1,11 +1,13 @@
 # KeyRAG
 
-Zero-neural hierarchical lexical retrieval for books, papers, and web pages.
+Zero-neural hierarchical lexical retrieval for books, papers, and web pages —
+designed as an in-process library for agent harnesses and local tools.
 
-KeyRAG v1.1 is a Python-first prototype designed to run cool on a laptop CPU:
+KeyRAG is a Python-first retrieval layer designed to run cool on a laptop CPU
+and be embedded directly in a harness (no server, GUI, or background worker):
 
 - **No local LLM or embedding-model inference** during ingestion or search.
-- **SQLite (WAL) + FTS5** does all ranking in compiled code.
+- **SQLite (WAL) + FTS5** does all ranking in compiled code in one file.
 - Search is a gated waterfall: exact keys → metadata BM25 → widened lexical
   search (OR / prefix / trigram / body FTS) → Reciprocal Rank Fusion.
 - A GPU-hosted or BYOK LLM receives small, cited evidence packets only at
@@ -95,6 +97,38 @@ print(answer.answer)
 print("citations:", answer.valid_citations)
 ```
 
+## Embedding in an agent harness
+
+KeyRAG is intended to be imported into an agent harness or tool runtime and
+called per turn, not run as a GUI or always-on service. The harness owns one
+SQLite file and injects the returned context into its own prompt:
+
+```python
+from keyrag import KeyRAG
+
+with KeyRAG("docs.db") as rag:
+    rag.add_file("papers/paper.pdf", title="My Paper")  # or add_text / add_html
+    payload = rag.retrieve(
+        "how does the scheduler handle bursts?",
+        top_k=5,
+        token_budget=2500,
+    )
+
+# payload.context: prompt-injection-safe <source_data> blocks within budget
+# payload.citations: node_ids to require/validate in the harness's own LLM step
+# payload.to_dict(): JSON-serializable for tool results and event logs
+
+prompt = f"{payload.context}\n\nQuestion: how does the scheduler handle bursts?"
+```
+
+- `retrieve()` is synchronous, deterministic, CPU-only, and never calls an LLM.
+- `answer(question, llm=None)` gives search-only mode; pass `LLMConfig(...)` to
+  use the built-in OpenAI-compatible bridge with citation validation.
+- `payload.confidence_label` (`high`/`medium`/`low`/`none`) and
+  `payload.tier_reached` let the harness gate or escalate without another model.
+- Each `KeyRAG` instance owns one SQLite connection; use one per worker
+  thread/process (SQLite WAL supports concurrent readers across processes).
+
 ## Architecture (v1.1)
 
 ```text
@@ -121,6 +155,35 @@ Storage invariants:
   rows only.
 - Re-ingesting a document replaces its nodes in one transaction.
 - `PRAGMA user_version` tracks schema migrations from day one.
+
+## Comparison against baselines
+
+`keyrag compare` evaluates KeyRAG, raw SQLite FTS5 BM25 over the same leaf
+chunks, and optional dense/hybrid baselines on a golden query set:
+
+```bash
+keyrag compare --db data/keyrag.db --queries golden/queries.json
+# Optional dense + hybrid baselines (downloads model once):
+keyrag compare --db data/keyrag.db --queries golden/queries.json \
+    --model-dir ~/.cache/keyrag/arctic --dense-backend arctic
+```
+
+Measured on the 3-document real corpus (42 queries, 1,007 searchable nodes,
+`top_k=5`, reference VM/Python 3.14 host above, rapidfuzz installed):
+
+| Strategy | recall@5 | MRR | p50 | p95 | Footprint / notes |
+|---|---:|---:|---:|---:|---|
+| **KeyRAG waterfall** | **0.9524** | **0.8393** | 0.98 ms | 7.12 ms | single SQLite DB; no model files |
+| Raw SQLite FTS5 BM25 | 0.5952 | 0.5464 | 0.10 ms | 1.00 ms | same chunks; no keys/tier gating |
+| Arctic Embed XS int8 (dense) | 0.5000 | 0.4286 | 0.67 ms | 1.22 ms | 23 MB model + 1.48 MB vectors (17.6 s build) |
+| Hybrid RRF (FTS5 + dense) | 0.6667 | 0.5083 | 1.00 ms | 3.16 ms | dense timings include query encoding |
+
+Per class, KeyRAG's advantage is in exact IDs (1.0 vs 0.22 dense), typos
+(1.0 vs 0.13), and body phrases (1.0 vs 0.43); all strategies sit at
+0.67–0.78 recall@5 on handwritten paraphrases, which remains the known
+ceiling. Full per-class output and JSON reports:
+`--out report.json`. Use `--download-model potion|arctic --model-dir DIR` to
+fetch a supported local embedder.
 
 ## Benchmark
 
@@ -269,11 +332,13 @@ PyMuPDF, and ONNX inference were already native and are not rewritten.
 
 ```text
 keyrag/
+  api.py         high-level `KeyRAG` facade for agent-harness integration
   db.py          storage, migrations, FTS sync, atomic replace
   ingest.py      hygiene, structure/chunking, DF keys, aliases, PDF/HTML/MD/TXT
   formulae.py    formula-block detection, crop rendering, hash cache, OCR providers
   query.py       exact-ID extraction, waterfall, RRF, context assembly
   llm_bridge.py  evidence packets, BYOK chat client, citation validation
   bench.py       synthetic corpus + recall/latency harness
+  compare.py     raw FTS5 / dense / hybrid baseline comparison
 tests/
 ```

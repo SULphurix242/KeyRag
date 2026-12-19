@@ -1,5 +1,18 @@
-"""KeyRAG v1.1 — zero-neural hierarchical lexical retrieval for books/papers/web."""
+"""KeyRAG — zero-neural hierarchical lexical retrieval for books/papers/web."""
 
 __version__ = "0.1.0"
 
-__all__ = ["__version__"]
+from .api import KeyRAG, RetrievalPayload
+from .llm_bridge import AnswerResult, LLMConfig
+from .query import QueryConfig, QueryEngine, QueryResult
+
+__all__ = [
+    "AnswerResult",
+    "KeyRAG",
+    "LLMConfig",
+    "QueryConfig",
+    "QueryEngine",
+    "QueryResult",
+    "RetrievalPayload",
+    "__version__",
+]

@@ -21,6 +21,7 @@ _COMMANDS = {
     "bench": ("keyrag.bench", "Run the synthetic recall/latency benchmark"),
     "golden": ("keyrag.golden", "Evaluate the golden query set"),
     "session": ("keyrag.session", "Measure retrieval CPU for a reading session"),
+    "compare": ("keyrag.compare", "Compare against raw FTS5 and dense/hybrid baselines"),
 }
 
 
