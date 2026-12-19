@@ -32,9 +32,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Windows native builds are not exercised here; Windows users install
-        # from the sdist and fall back to pure Python if no compiler is present.
-        os: [ubuntu-latest, macos-14]
+        # Only Linux manylinux wheels are built in CI. macOS/Windows users
+        # install from the sdist and get native compilation when a compiler is
+        # present, otherwise the pure-Python fallback.
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: pypa/cibuildwheel@v4.4.0
