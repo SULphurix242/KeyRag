@@ -1,0 +1,50 @@
+# KeyRAG 0.2 Plan — 6 weeks, 4 milestones
+
+**Goal:** credible benchmark + semantic gap fix + robust ingestion + harness integration, then release 0.2.0.
+**Non-goals:** no GUI/server, no new RAG platform layers, no global dense fusion.
+
+## M1 — Evaluation foundation (Week 1)
+
+- [ ] `scripts/build_bench_corpus.py`: download pinned open corpus (Python docs, RFCs, 2–3 arXiv papers, 1 public-domain book), ingest with KeyRAG, record URLs + DB SHA256.
+- [ ] `benchmarks/queries.json`: ~120–150 handwritten queries authored independently of key extraction; targets by section; hold out 2 docs for generalization.
+- [ ] Upgrade `keyrag/compare.py`: bootstrap 95% CIs, per-class breakdown, answer/citation metrics (valid citation rate, unsupported claim rate, tokens/answer).
+- [ ] Tuned baselines: FTS5 with title weights/prefix/trigram; `bge-small`/`e5-small` ONNX dense + hybrid; agentic-grep baseline.
+- [ ] One-command report: `keyrag compare --corpus ... --queries ...`.
+
+**Exit:** numbers reproducible on a clean checkout; 2-doc holdout reported; current pilot table demoted.
+
+## M2 — Retrieval quality (Weeks 2–3)
+
+- [ ] Gated semantic fallback: new optional local embedder (ONNX, CPU, ~30–130 MB), triggered only when lexical coverage/confidence is low. Never global fusion.
+- [ ] Fielded BM25 weights (title/heading/keys/summary/body), code-aware tokenization (`snake_case`, paths, flags), corpus-derived spell correction.
+- [ ] Cheap top-k reranker (heading/exact-key match, term proximity, coverage).
+- [ ] Exact token counting; stricter budget enforcement in `assemble_context`.
+
+**Exit:** paraphrase recall up on benchmark (target ≥0.85 on public set) with exact/typo/body recall not lower; lexical p95 still < 20 ms at 100k nodes.
+
+## M3 — Ingestion for real documents (Weeks 3–4)
+
+- [ ] OCR provider behind existing protocol (optional extra, e.g. tesseract/rapidocr); extraction-quality flags in DB.
+- [ ] Preserve tables/sidebars/code blocks in chunking; HTML boilerplate removal; robust encoding/multilingual handling.
+- [ ] Incremental sync: `KeyRAG.sync_dir(path)` + `keyrag sync` using content hash/mtime; skip unchanged; delete removed.
+- [ ] Robustness tests: scanned PDF, malformed PDF, huge file guard, messy HTML, non-English docs.
+
+**Exit:** 10+ public corpus docs ingest at >98% success; rerun benchmark on updated ingest.
+
+## M4 — Harness integration + release (Weeks 5–6)
+
+- [ ] MCP server: `keyrag mcp --db docs.db` exposing `retrieve` (and optionally `ingest`) with versioned JSON schema; read-only default; works in a standard MCP client.
+- [ ] `KeyRAG` API stabilization: async wrapper (`asyncio.to_thread`), read-only mode, per-thread connection policy, context token count in payload.
+- [ ] CI: benchmark regression gates per class, fuzz/property tests for FTS query + ingest, packaging smoke tests (Linux/macOS/Windows, Python 3.11–3.14).
+- [ ] Prebuilt wheels (or pure wheel fallback); configure PyPI trusted publisher; bump to `0.2.0`; update README/CHANGELOG.
+
+**Exit:** fresh `pip install keyrag` works on all 3 OSes; MCP demo works; 0.2.0 live; benchmark report + corpus checksums committed.
+
+## Order rationale
+
+1. **M1 first** — without trustworthy evaluation, M2/M3/M4 can't be validated.
+2. **M2 before M3** — retrieval changes need the benchmark; many docs amplify semantic gaps.
+3. **M3 before M4** — harness users hit ingestion quality immediately; sync is required for real use.
+4. **M4 last** — ship once the tool survives realistic corpora.
+
+**Cut line if time slips:** defer agentic-grep baseline and OCR provider; keep M1, gated semantic fallback, sync, MCP server, and 0.2.0 release.
