@@ -22,6 +22,7 @@ _COMMANDS = {
     "golden": ("keyrag.golden", "Evaluate the golden query set"),
     "session": ("keyrag.session", "Measure retrieval CPU for a reading session"),
     "compare": ("keyrag.compare", "Compare against FTS5, grep, and dense/hybrid baselines"),
+    "sync": ("keyrag.sync", "Synchronize a directory into the database"),
 }
 
 

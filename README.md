@@ -131,18 +131,24 @@ prompt = f"{payload.context}\n\nQuestion: how does the scheduler handle bursts?"
   `payload.tier_reached` let the harness gate or escalate without another model.
 - Each `KeyRAG` instance owns one SQLite connection; use one per worker
   thread/process (SQLite WAL supports concurrent readers across processes).
+- `rag.sync_dir("docs/")` or `keyrag sync --db docs.db docs/` incrementally
+  syncs a directory by source hash/mtime, skipping unchanged files and
+  deleting documents whose files disappeared. `add_file(..., ocr_provider="auto")`
+  OCRs PDF pages that have no usable text layer when an OCR backend is present.
 
 ## Architecture (v1.1)
 
 ```text
 Ingest (per document, atomic replace):
-  PDF text layer / HTML / Markdown / TXT
-  -> hygiene (NFKC, dehyphenation, running-header stripping)
-  -> heading tree -> bounded leaf chunks (300-1200 chars)
+  PDF text layer (+ opt-in OCR for textless pages) / HTML / Markdown / TXT
+  -> robust decode (UTF-8/16, declared charset, cp1252 fallback), NFKC,
+     dehyphenation, running-header/boilerplate stripping
+  -> heading tree -> bounded leaf chunks that keep code/tables/sidebars intact
   -> extractive summaries + DF-distinctive keys + exact keys/aliases
   -> SQLite: documents / nodes / node_keys / key_trigrams
              meta_fts (keys+title+summary) / body_fts (full_text)
              field_fts (title_path+keys+summary+body) / meta_vocab (vocabulary)
+             source mtime/size/hash + extraction flags on documents/nodes
 
 Query (cheap -> expensive, early exits):
   Tier 1 exact node_keys -> Tier 2 fielded BM25 + coverage gate
@@ -163,7 +169,8 @@ Storage invariants:
   corpus-derived spell correction.
 - Re-ingesting a document replaces its nodes in one transaction.
 - `PRAGMA user_version` tracks schema migrations from day one (currently
-  schema v3: v2 databases migrate in place and rebuild `field_fts`).
+  schema v4: v2 databases migrate in place, rebuild `field_fts`, and gain
+  source-metadata/extraction-flag columns).
 
 ## Benchmark (public corpus)
 
@@ -175,11 +182,11 @@ pinned public corpus with a committed manifest
 
 The corpus is 10 open documents (Python docs for `sqlite3`, `argparse`,
 `unittest`, `logging`; RFCs 9110/8446/8259; two arXiv papers; Sherlock
-Holmes), ingested from pinned URLs: **2,985 nodes / 2,537 searchable**.
+Holmes), ingested from pinned URLs: **2,969 nodes / 2,518 searchable**.
 Downloads and the SQLite DB are cached under gitignored `benchmarks/corpus/`;
 the build script verifies every file against the committed SHA-256 and the
-resulting DB hash is recorded (`da5633ec…18c8f9` for the current corpus,
-schema v3).
+resulting DB hash is recorded (`5222a1f1…0f5` for the current corpus,
+schema v4).
 `logging` and `sherlock` are held out (24 queries); the other 8 documents form
 the dev split (106 queries). Splits are document-level: no document appears in
 both.
@@ -195,52 +202,53 @@ keyrag compare --corpus benchmarks/corpus --queries benchmarks/queries.json \
     --model-dir ~/.cache/keyrag/bge --dense-backend bge --download-model bge
 ```
 
-Results after M2 (2026-12-20, `top_k=5`, 130 queries, reference VM/Python 3.14
+Results after M3 (2026-12-21, `top_k=5`, 130 queries, reference VM/Python 3.14
 host, 95% bootstrap CIs with 1,000 resamples and seed 0; BGE =
 `bge-small-en-v1.5` int8 ONNX, E5 = `e5-small-v2` int8 ONNX):
 
 | Strategy | recall@5 [95% CI] | MRR [95% CI] | p50 / p95 |
 |---|---:|---:|---:|
-| **KeyRAG + gated BGE semantic** | **0.9385** [0.8923, 0.9769] | **0.7846** [0.7254, 0.8444] | 9.6 / 17.1 ms |
-| **KeyRAG + gated E5 semantic** | 0.9154 [0.8615, 0.9615] | 0.7681 [0.7100, 0.8297] | 8.8 / 18.2 ms |
-| **KeyRAG lexical (no model)** | 0.8769 [0.8231, 0.9308] | 0.7321 [0.6660, 0.7992] | 5.7 / 12.7 ms |
-| Raw SQLite FTS5 BM25 | 0.8154 [0.7462, 0.8769] | 0.6788 [0.6044, 0.7485] | 1.4 / 2.6 ms |
-| Tuned FTS5 (title 3×, prefix, trigram) | 0.8077 [0.7385, 0.8769] | 0.7006 [0.6314, 0.7686] | 4.8 / 10.3 ms |
-| Grep (single-shot) | 0.8077 [0.7385, 0.8769] | 0.6337 [0.5613, 0.7032] | 4.4 / 8.8 ms |
-| BGE-small dense | 0.8923 [0.8385, 0.9462] | 0.7605 [0.6994, 0.8223] | 10.4 / 17.0 ms |
-| BGE-small hybrid RRF | 0.8769 [0.8154, 0.9308] | 0.7563 [0.6910, 0.8188] | 21.3 / 36.0 ms |
-| E5-small dense | 0.8692 [0.8154, 0.9308] | 0.7482 [0.6821, 0.8136] | 10.1 / 14.7 ms |
-| E5-small hybrid RRF | 0.8692 [0.8077, 0.9231] | 0.7736 [0.7077, 0.8326] | 21.2 / 35.2 ms |
+| **KeyRAG + gated BGE semantic** | **0.9231** [0.8692, 0.9692] | **0.8022** [0.7417, 0.8596] | 8.5 / 17.6 ms |
+| **KeyRAG + gated E5 semantic** | 0.9154 [0.8615, 0.9615] | 0.7915 [0.7310, 0.8509] | 8.6 / 17.6 ms |
+| **KeyRAG lexical (no model)** | 0.8615 [0.8000, 0.9231] | 0.7415 [0.6765, 0.8099] | 6.0 / 13.1 ms |
+| Raw SQLite FTS5 BM25 | 0.8154 [0.7462, 0.8769] | 0.6959 [0.6236, 0.7663] | 1.4 / 2.7 ms |
+| Tuned FTS5 (title 3×, prefix, trigram) | 0.8154 [0.7462, 0.8846] | 0.7135 [0.6449, 0.7788] | 4.8 / 10.3 ms |
+| Grep (single-shot) | 0.8077 [0.7385, 0.8769] | 0.6408 [0.5651, 0.7124] | 4.4 / 9.0 ms |
+| BGE-small dense | 0.9000 [0.8462, 0.9462] | 0.7626 [0.7013, 0.8229] | 10.2 / 17.4 ms |
+| BGE-small hybrid RRF | 0.8692 [0.8077, 0.9308] | 0.7622 [0.6954, 0.8246] | 14.2 / 30.2 ms |
+| E5-small dense | 0.8846 [0.8308, 0.9385] | 0.7600 [0.6985, 0.8240] | 9.8 / 13.7 ms |
+| E5-small hybrid RRF | 0.8615 [0.8000, 0.9231] | 0.7851 [0.7179, 0.8477] | 20.4 / 35.7 ms |
 
 Dev vs. held-out documents (recall@5 / MRR):
 
 | Strategy | dev (n=106) | holdout (n=24) |
 |---|---:|---:|
-| KeyRAG + gated BGE | 0.9340 / 0.7862 | 0.9583 / 0.7778 |
-| KeyRAG + gated E5 | 0.9151 / 0.7675 | 0.9167 / 0.7708 |
-| KeyRAG lexical | 0.8585 / 0.7237 | 0.9583 / 0.7687 |
-| Raw FTS5 | 0.8302 / 0.6785 | 0.7500 / 0.6806 |
-| Tuned FTS5 | 0.8113 / 0.7028 | 0.7917 / 0.6910 |
-| Grep | 0.8208 / 0.6145 | 0.7500 / 0.7188 |
-| BGE dense | 0.8962 / 0.7586 | 0.8750 / 0.7687 |
-| BGE hybrid | 0.8868 / 0.7558 | 0.8333 / 0.7583 |
-| E5 dense | 0.8962 / 0.7541 | 0.7500 / 0.7222 |
-| E5 hybrid | 0.8774 / 0.7799 | 0.8333 / 0.7458 |
+| KeyRAG + gated BGE | 0.9151 / 0.8030 | 0.9583 / 0.7986 |
+| KeyRAG + gated E5 | 0.9151 / 0.7962 | 0.9167 / 0.7708 |
+| KeyRAG lexical | 0.8396 / 0.7310 | 0.9583 / 0.7882 |
+| Raw FTS5 | 0.8302 / 0.6947 | 0.7500 / 0.7014 |
+| Tuned FTS5 | 0.8208 / 0.7138 | 0.7917 / 0.7118 |
+| Grep | 0.8208 / 0.6278 | 0.7500 / 0.6979 |
+| BGE dense | 0.9057 / 0.7616 | 0.8750 / 0.7667 |
+| BGE hybrid | 0.8774 / 0.7583 | 0.8333 / 0.7792 |
+| E5 dense | 0.9151 / 0.7670 | 0.7500 / 0.7292 |
+| E5 hybrid | 0.8774 / 0.7959 | 0.7917 / 0.7375 |
 
-**What this says:** M2 closed the lexical gap without a model: KeyRAG's
-lexical waterfall now beats raw/tuned FTS5 and grep overall, on natural
-queries (0.8539 recall@5 vs. 0.809 for FTS5/dense) and on typos (1.00 vs.
-0.43–0.57 for FTS5/grep), at 12.7 ms p95. With the gated BGE semantic fallback
-it is the strongest strategy overall (0.9385 recall@5 / 0.7846 MRR, including
-0.9326 natural recall) and wins identifiers (1.0) and typos (1.0); E5 gated is
-close behind (0.9154) at similar latency. The fallback triggers only on low
-lexical confidence, coverage < 0.5, or ≥10 ambiguous exact matches, so exact
-queries still pay no embedding cost. The holdout split still flatters KeyRAG
-because many held-out targets are whole Sherlock stories (dozens of chunks
-each), so treat dev as the informative split. Phrase queries are only n=2 —
-do not read much into that class. Dense index construction (~90–95 s here) is
-excluded from latency; lexical p95 stays under the 20 ms target and the
-synthetic 100k-node run measures 9.1 ms overall p95.
+**What this says:** after the M3 ingestion rebuild, lexical KeyRAG still
+beats raw/tuned FTS5 and grep overall and keeps perfect typo recall (1.00 vs.
+0.43–0.57 for FTS5/grep), at 13.1 ms p95. With the gated BGE semantic fallback
+it is again the strongest strategy overall (0.9231 recall@5 / 0.8022 MRR,
+including 0.9213 natural recall); gated E5 is close (0.9154 / 0.7915) at
+similar latency. Compared with the M2 ingest, lexical recall@5 moves
+0.8769→0.8615 (two natural queries leave the top five) while MRR improves;
+CIs overlap, and gated semantic MRR improves on both backends. The fallback
+triggers only on low lexical confidence, coverage < 0.5, or ≥10 ambiguous
+exact matches, so confident queries still pay no embedding cost. The holdout
+split still flatters KeyRAG because many held-out targets are whole Sherlock
+stories (dozens of chunks each), so treat dev as the informative split.
+Phrase queries are only n=2 — do not read much into that class. Dense index
+construction (~85 s here) is excluded from latency; lexical p95 stays under
+the 20 ms target.
 
 Optional gated semantic fallback usage:
 
@@ -275,16 +283,18 @@ The benchmark's `keyrag_semantic` row uses this same gated path.
   by an external annotator.
 - **Baselines are strong but not exhaustively tuned.** Dense models use the
   correct query/passage prefixes with int8 ONNX, but there is no reranker and
-  the hybrid uses one fixed RRF weighting. Dense index build (~90–95 s here)
-  is pure-Python WordPiece tokenization over 2,537 chunks; query latency
+  the hybrid uses one fixed RRF weighting. Dense index build (~85 s here)
+  is pure-Python WordPiece tokenization over 2,518 chunks; query latency
   includes encoding but not the build.
 - **Answer metrics are a pipeline smoke test.** A deterministic extractive
   answerer produces valid-citation rate 1.0, unsupported-claim rate 0.0, and
-  1,394 context tokens (p95 1,881, exact WordPiece counts) / 63 answer tokens
+  1,406 context tokens (p95 1,876, exact WordPiece counts) / 64 answer tokens
   per query on average. That checks citation plumbing, not the faithfulness of
   a real LLM.
-- **Scope.** English technical docs and prose only; PDF text via PyMuPDF; no
-  OCR garbage, non-English text, or multi-domain personal corpora.
+- **Scope.** English technical docs and prose only in the public benchmark;
+  ingestion now handles UTF-16/cp1252 and non-English text and can OCR
+  textless PDF pages when a provider is configured, but OCR quality and
+  multi-domain corpora are not benchmarked yet.
 
 ### Earlier local pilot (superseded)
 
@@ -317,10 +327,10 @@ Cold mode uses a fresh DB connection per query (OS page cache may still be
 warm; treat it as "cold connection", not a guaranteed cold filesystem cache).
 
 SLO targets on an i5-10300H-class machine: exact lookup <5 ms; full waterfall
-p95 <20 ms at 100k warm searchable nodes. Current synthetic run (schema v3,
-100,000 searchable nodes, 104 queries): overall p50 2.64 ms / p95 9.07 ms;
-exact_id p95 2.9 ms, heading p95 9.2 ms, body_phrase p95 0.3 ms; the 4-query
-rephrase class is slower (p95 63 ms) and too small to treat as a stable
+p95 <20 ms at 100k warm searchable nodes. Current synthetic run (schema v4,
+100,000 searchable nodes, 104 queries): overall p50 2.71 ms / p95 9.08 ms;
+exact_id p95 3.0 ms, heading p95 9.2 ms, body_phrase p95 0.3 ms; the 4-query
+rephrase class is slower (p95 65 ms) and too small to treat as a stable
 latency estimate.
 
 Reference environment for all numbers in this README: VMware VM
@@ -365,9 +375,12 @@ components — they are not rewrite targets.
   recognize just those crops via `keyrag.formulae.process_pending_formulae`;
   results are cached by region hash, indexed in `formula_fts` (LaTeX +
   normalized plain text), and surfaced as a `formula` ranking source.
-  No provider is bundled: `UnavailableFormulaProvider` is the default.
-  Pages without a usable text layer are flagged via `extraction_quality`;
-  full-page OCR remains a future provider behind the seam in `keyrag/ingest.py`.
+  No formula provider is bundled: `UnavailableFormulaProvider` is the default.
+  For whole pages, the embedded text layer is used first; pages without usable
+  text are flagged (`no_text_layer`, `extraction_degraded`) in schema v4 and
+  can be OCRed opt-in via `ingest_file(..., ocr_provider="auto"|"tesseract"|"rapidocr")`
+  or a custom provider. OCR output is flagged `ocr`/`ocr_failed` so callers can
+  decide how much to trust it.
 - Heading detection for PDFs is heuristic (font size/bold/numbering).
 - M2 semantic support is **off by default and gated**: pass
   `QueryConfig(semantic_index=...)` to enable the local ONNX fallback for low
@@ -457,6 +470,7 @@ keyrag/
   bench.py       synthetic corpus + recall/latency harness
   compare.py       FTS5/grep/dense/hybrid baseline comparison + CIs
   bench_corpus.py  pinned public benchmark corpus builder
+  sync.py          incremental directory sync CLI (`keyrag sync`)
   onnx_embedder.py optional BGE/E5 ONNX dense baselines
 tests/
 ```

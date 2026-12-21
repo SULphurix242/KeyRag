@@ -91,7 +91,8 @@ def build_corpus(
             # Normalize machine-specific path and wall-clock timestamps so a
             # clean rebuild from the pinned sources has a stable database hash.
             db.conn.execute(
-                "UPDATE documents SET source_ref = ?, created_at = ?, updated_at = ?"
+                "UPDATE documents SET source_ref = ?, source_mtime = 0,"
+                " created_at = ?, updated_at = ?"
                 " WHERE doc_id = ?",
                 (
                     doc["url"],

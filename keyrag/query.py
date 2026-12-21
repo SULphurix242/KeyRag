@@ -33,8 +33,8 @@ except Exception:  # pragma: no cover - dependency-present path not in core test
 _STOPWORDS = frozenset(
     "a an and are as at be by for from how in into is it of on or that the to what when where which why with".split()
 )
-_TOKEN_RE = re.compile(r"[A-Za-z0-9]+")
-_SAFE_PREFIX_TOKEN_RE = re.compile(r"^[A-Za-z0-9_]{2,}$")
+_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
+_SAFE_PREFIX_TOKEN_RE = re.compile(r"^[^\W_]{2,}$", re.UNICODE)
 
 _ID_PATTERNS = [
     re.compile(r"\b10\.\d{4,9}/[^\s<>\"']+", re.I),

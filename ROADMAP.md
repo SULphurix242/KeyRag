@@ -26,12 +26,14 @@
 
 ## M3 — Ingestion for real documents (Weeks 3–4)
 
-- [ ] OCR provider behind existing protocol (optional extra, e.g. tesseract/rapidocr); extraction-quality flags in DB.
-- [ ] Preserve tables/sidebars/code blocks in chunking; HTML boilerplate removal; robust encoding/multilingual handling.
-- [ ] Incremental sync: `KeyRAG.sync_dir(path)` + `keyrag sync` using content hash/mtime; skip unchanged; delete removed.
-- [ ] Robustness tests: scanned PDF, malformed PDF, huge file guard, messy HTML, non-English docs.
+- [x] OCR provider behind existing protocol (optional extra, e.g. tesseract/rapidocr); extraction-quality flags in DB.
+- [x] Preserve tables/sidebars/code blocks in chunking; HTML boilerplate removal; robust encoding/multilingual handling.
+- [x] Incremental sync: `KeyRAG.sync_dir(path)` + `keyrag sync` using content hash/mtime; skip unchanged; delete removed.
+- [x] Robustness tests: scanned PDF, malformed PDF, huge file guard, messy HTML, non-English docs.
 
 **Exit:** 10+ public corpus docs ingest at >98% success; rerun benchmark on updated ingest.
+
+**M3 result (2026-12-21):** all 10 pinned public documents rebuild successfully on schema v4 (2,969 nodes / 2,518 searchable; DB `5222a1f1…0f5`). Updated benchmark: lexical KeyRAG 0.8615 recall@5 / 0.7415 MRR; gated BGE 0.9231 / 0.8022; gated E5 0.9154 / 0.7915. The small lexical recall change from M2 (0.8769) is two natural queries moving outside the top five after HTML cleanup and protected-block chunk packing; CIs overlap, and gated semantic MRR improves on both backends.
 
 ## M4 — Harness integration + release (Weeks 5–6)
 

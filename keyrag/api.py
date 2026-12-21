@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from keyrag.db import KeyRAGDB
-from keyrag.ingest import ingest_file, ingest_html, ingest_text
+from keyrag.ingest import ingest_file, ingest_html, ingest_text, sync_dir
 from keyrag.llm_bridge import (
     AnswerResult,
     LLMConfig,
@@ -145,8 +145,12 @@ class KeyRAG:
         source_type: str | None = None,
         title: str | None = None,
         detect_formulae: bool = True,
+        ocr_provider: Any = None,
+        ocr_dpi: int = 200,
     ) -> dict[str, Any]:
         """Ingest a PDF, HTML, Markdown, or plain-text file."""
+        if getattr(self.db, "read_only", False):
+            raise RuntimeError("KeyRAG database is open read-only")
         return ingest_file(
             self.db,
             path,
@@ -154,6 +158,33 @@ class KeyRAG:
             source_type=source_type,
             title=title,
             detect_formulae=detect_formulae,
+            ocr_provider=ocr_provider,
+            ocr_dpi=ocr_dpi,
+        )
+
+    def sync_dir(
+        self,
+        root: str | Path,
+        *,
+        recursive: bool = True,
+        delete_removed: bool = True,
+        dry_run: bool = False,
+        detect_formulae: bool = True,
+        ocr_provider: Any = None,
+        ocr_dpi: int = 200,
+    ) -> dict[str, Any]:
+        """Incrementally synchronize supported files under ``root``."""
+        if getattr(self.db, "read_only", False) and not dry_run:
+            raise RuntimeError("KeyRAG database is open read-only")
+        return sync_dir(
+            self.db,
+            root,
+            recursive=recursive,
+            delete_removed=delete_removed,
+            dry_run=dry_run,
+            detect_formulae=detect_formulae,
+            ocr_provider=ocr_provider,
+            ocr_dpi=ocr_dpi,
         )
 
     def remove(self, doc_id: str) -> bool:

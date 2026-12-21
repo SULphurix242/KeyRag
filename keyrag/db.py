@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 SOURCE_TYPES = frozenset({"book", "paper", "web"})
 # Key types eligible for trigram explosion (bounded row growth).
 TRIGRAM_KEY_TYPES = frozenset({"acronym", "entity", "code", "formula", "alias", "heading"})
@@ -83,6 +83,7 @@ class NodeInput:
     page_start: int | None = None
     page_end: int | None = None
     extraction_quality: float = 1.0
+    extraction_flags: list[str] = field(default_factory=list)
     searchable: bool = True
     exact_keys: list[ExactKeyInput] = field(default_factory=list)
     node_content_hash: str | None = None
@@ -97,6 +98,15 @@ class DocumentInput:
     nodes: list[NodeInput]
     source_ref: str = ""
     doc_content_hash: str | None = None
+    source_mtime: float = 0.0
+    source_size: int = 0
+    source_hash: str = ""
+    extraction_flags: list[str] = field(default_factory=list)
+
+
+def _normalize_flags(flags: Iterable[str]) -> str:
+    cleaned = sorted({str(flag).strip() for flag in flags if str(flag).strip()})
+    return ",".join(cleaned)
 
 
 _BASE_SCHEMA = """
@@ -107,6 +117,10 @@ CREATE TABLE IF NOT EXISTS documents (
     title TEXT NOT NULL DEFAULT '',
     source_ref TEXT NOT NULL DEFAULT '',
     content_hash TEXT NOT NULL DEFAULT '',
+    source_mtime REAL NOT NULL DEFAULT 0,
+    source_size INTEGER NOT NULL DEFAULT 0,
+    source_hash TEXT NOT NULL DEFAULT '',
+    extraction_flags TEXT NOT NULL DEFAULT '',
     version INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -131,6 +145,7 @@ CREATE TABLE IF NOT EXISTS nodes (
     page_start INTEGER,
     page_end INTEGER,
     extraction_quality REAL NOT NULL DEFAULT 1.0,
+    extraction_flags TEXT NOT NULL DEFAULT '',
     searchable INTEGER NOT NULL DEFAULT 1 CHECK (searchable IN (0,1))
 );
 CREATE INDEX IF NOT EXISTS idx_nodes_doc_order ON nodes(doc_pk, order_index);
@@ -334,21 +349,44 @@ CREATE VIRTUAL TABLE IF NOT EXISTS meta_vocab USING fts5vocab(meta_fts, 'row');
 _SCHEMA = _BASE_SCHEMA + _FORMULAE_DDL + _FIELD_FTS_DDL
 _MIGRATION_1_TO_2 = _FORMULAE_DDL
 _MIGRATION_2_TO_3 = _FIELD_FTS_DDL + "\nINSERT INTO field_fts(field_fts) VALUES('rebuild');\n"
+_MIGRATION_3_TO_4 = """
+ALTER TABLE documents ADD COLUMN source_mtime REAL NOT NULL DEFAULT 0;
+ALTER TABLE documents ADD COLUMN source_size INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE documents ADD COLUMN source_hash TEXT NOT NULL DEFAULT '';
+ALTER TABLE documents ADD COLUMN extraction_flags TEXT NOT NULL DEFAULT '';
+ALTER TABLE nodes ADD COLUMN extraction_flags TEXT NOT NULL DEFAULT '';
+"""
 
 
 class KeyRAGDB:
     """Single-file SQLite store. One connection; WAL allows concurrent readers."""
 
-    def __init__(self, path: str | Path = ":memory:") -> None:
+    def __init__(self, path: str | Path = ":memory:", *, read_only: bool = False) -> None:
         self._path = str(path)
-        if self._path != ":memory:":
+        self.read_only = bool(read_only)
+        if self.read_only and self._path == ":memory:":
+            raise ValueError("read_only requires a database file path")
+        if not self.read_only and self._path != ":memory:":
             Path(self._path).expanduser().parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(self._path, timeout=30.0)
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.execute("PRAGMA synchronous=NORMAL")
-        self.conn.execute("PRAGMA foreign_keys=ON")
-        self.conn.execute("PRAGMA temp_store=MEMORY")
+        if self.read_only:
+            resolved = Path(self._path).expanduser().resolve()
+            if not resolved.is_file():
+                raise FileNotFoundError(resolved)
+            from urllib.parse import quote
+
+            uri = f"file:{quote(str(resolved))}?mode=ro"
+            self.conn = sqlite3.connect(uri, uri=True, timeout=30.0)
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute("PRAGMA query_only=ON")
+            self.conn.execute("PRAGMA foreign_keys=ON")
+            self.conn.execute("PRAGMA temp_store=MEMORY")
+        else:
+            self.conn = sqlite3.connect(self._path, timeout=30.0)
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute("PRAGMA journal_mode=WAL")
+            self.conn.execute("PRAGMA synchronous=NORMAL")
+            self.conn.execute("PRAGMA foreign_keys=ON")
+            self.conn.execute("PRAGMA temp_store=MEMORY")
         self._migrate()
 
     # -- lifecycle ---------------------------------------------------------
@@ -356,6 +394,15 @@ class KeyRAGDB:
         version = int(self.conn.execute("PRAGMA user_version").fetchone()[0])
         if version == SCHEMA_VERSION:
             return
+        if self.read_only:
+            if version == 0:
+                raise RuntimeError(
+                    "Database is empty or not a KeyRAG database; open read-write to initialize"
+                )
+            raise RuntimeError(
+                f"Database schema v{version} requires migration to v{SCHEMA_VERSION};"
+                " open read-write once to migrate"
+            )
         if version == 0:
             with self.conn:
                 self.conn.executescript(_SCHEMA)
@@ -368,7 +415,11 @@ class KeyRAGDB:
         if version == 2:
             # v2 -> v3: additive combined field FTS index, rebuilt from nodes.
             self.conn.executescript(_MIGRATION_2_TO_3)
+            version = 3
+        if version == 3:
+            # v3 -> v4: source mtime/size + extraction-quality flag columns.
             with self.conn:
+                self.conn.executescript(_MIGRATION_3_TO_4)
                 self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             return
         raise RuntimeError(
@@ -384,8 +435,13 @@ class KeyRAGDB:
     def __exit__(self, *exc: Any) -> None:
         self.close()
 
+    def _require_writable(self) -> None:
+        if self.read_only:
+            raise RuntimeError("KeyRAG database is open read-only")
+
     def checkpoint(self) -> tuple[int, int, int]:
         """Commit any open transaction, then truncate the WAL."""
+        self._require_writable()
         if self.conn.in_transaction:
             self.conn.commit()
         row = self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
@@ -423,6 +479,7 @@ class KeyRAGDB:
     # -- writes ------------------------------------------------------------
     def replace_document(self, doc: DocumentInput) -> dict[str, Any]:
         """Atomically delete + reinsert one document and all its nodes."""
+        self._require_writable()
         if doc.source_type not in SOURCE_TYPES:
             raise ValueError(f"source_type must be one of {sorted(SOURCE_TYPES)}")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:\-]*", doc.doc_id):
@@ -439,15 +496,35 @@ class KeyRAGDB:
         doc_hash = doc.doc_content_hash or content_hash(
             doc.title + "\n" + "\n".join(n.full_text or n.summary for n in doc.nodes)
         )
+        flag_set = {
+            flag for flag in _normalize_flags(doc.extraction_flags).split(",") if flag
+        }
+        for node in doc.nodes:
+            flag_set.update(
+                flag for flag in _normalize_flags(node.extraction_flags).split(",") if flag
+            )
+        effective_doc_flags = sorted(flag_set)
+        doc_flags = ",".join(effective_doc_flags)
         with self.conn:
             row = self.conn.execute(
                 "SELECT doc_pk FROM documents WHERE doc_id = ?", (doc.doc_id,)
             ).fetchone()
             if row is None:
                 cur = self.conn.execute(
-                    "INSERT INTO documents (doc_id, source_type, title, source_ref, content_hash)"
-                    " VALUES (?, ?, ?, ?, ?)",
-                    (doc.doc_id, doc.source_type, doc.title, doc.source_ref, doc_hash),
+                    "INSERT INTO documents (doc_id, source_type, title, source_ref, content_hash,"
+                    " source_mtime, source_size, source_hash, extraction_flags)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        doc.doc_id,
+                        doc.source_type,
+                        doc.title,
+                        doc.source_ref,
+                        doc_hash,
+                        float(doc.source_mtime),
+                        int(doc.source_size),
+                        doc.source_hash,
+                        doc_flags,
+                    ),
                 )
                 doc_pk = int(cur.lastrowid)
             else:
@@ -455,9 +532,20 @@ class KeyRAGDB:
                 self.conn.execute("DELETE FROM nodes WHERE doc_pk = ?", (doc_pk,))
                 self.conn.execute(
                     "UPDATE documents SET source_type=?, title=?, source_ref=?,"
-                    " content_hash=?, version=version+1, updated_at=datetime('now')"
+                    " content_hash=?, source_mtime=?, source_size=?, source_hash=?,"
+                    " extraction_flags=?, version=version+1, updated_at=datetime('now')"
                     " WHERE doc_pk=?",
-                    (doc.source_type, doc.title, doc.source_ref, doc_hash, doc_pk),
+                    (
+                        doc.source_type,
+                        doc.title,
+                        doc.source_ref,
+                        doc_hash,
+                        float(doc.source_mtime),
+                        int(doc.source_size),
+                        doc.source_hash,
+                        doc_flags,
+                        doc_pk,
+                    ),
                 )
 
             temp_to_pk: dict[str, int] = {}
@@ -473,8 +561,8 @@ class KeyRAGDB:
                 cur = self.conn.execute(
                     "INSERT INTO nodes (node_id, doc_pk, level, order_index, title,"
                     " title_path, summary, keys, full_text, content_hash, token_est,"
-                    " page_start, page_end, extraction_quality, searchable)"
-                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " page_start, page_end, extraction_quality, extraction_flags, searchable)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         node_id,
                         doc_pk,
@@ -490,6 +578,7 @@ class KeyRAGDB:
                         node.page_start,
                         node.page_end,
                         float(max(0.0, min(1.0, node.extraction_quality))),
+                        _normalize_flags(node.extraction_flags),
                         1 if node.searchable else 0,
                     ),
                 )
@@ -514,6 +603,11 @@ class KeyRAGDB:
             "doc_pk": doc_pk,
             "nodes": len(doc.nodes),
             "searchable": sum(1 for n in doc.nodes if n.searchable),
+            "content_hash": doc_hash,
+            "source_mtime": float(doc.source_mtime),
+            "source_size": int(doc.source_size),
+            "source_hash": doc.source_hash,
+            "extraction_flags": effective_doc_flags,
         }
 
     def _insert_exact_keys(
@@ -557,14 +651,51 @@ class KeyRAGDB:
                 tri_rows,
             )
 
+    def document_metadata(self, doc_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute(
+            "SELECT doc_id, source_type, title, source_ref, content_hash,"
+            " source_mtime, source_size, source_hash, extraction_flags, version,"
+            " created_at, updated_at FROM documents WHERE doc_id = ?",
+            (doc_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        flags = [flag for flag in str(row["extraction_flags"] or "").split(",") if flag]
+        return {
+            "doc_id": str(row["doc_id"]),
+            "source_type": str(row["source_type"]),
+            "title": str(row["title"]),
+            "source_ref": str(row["source_ref"] or ""),
+            "content_hash": str(row["content_hash"] or ""),
+            "source_mtime": float(row["source_mtime"] or 0.0),
+            "source_size": int(row["source_size"] or 0),
+            "source_hash": str(row["source_hash"] or ""),
+            "extraction_flags": flags,
+            "version": int(row["version"]),
+            "created_at": str(row["created_at"] or ""),
+            "updated_at": str(row["updated_at"] or ""),
+        }
+
+    def list_documents(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT doc_id FROM documents ORDER BY doc_id"
+        ).fetchall()
+        return [
+            metadata
+            for row in rows
+            if (metadata := self.document_metadata(str(row["doc_id"]))) is not None
+        ]
+
     # -- deletes / reads ---------------------------------------------------
     def delete_document(self, doc_id: str) -> bool:
+        self._require_writable()
         with self.conn:
             cur = self.conn.execute("DELETE FROM documents WHERE doc_id = ?", (doc_id,))
             return cur.rowcount > 0
 
     def clear_documents_with_prefix(self, prefix: str) -> int:
         """Delete bench/synthetic docs by literal doc_id prefix (no LIKE wildcards)."""
+        self._require_writable()
         with self.conn:
             rows = self.conn.execute(
                 "SELECT doc_pk FROM documents WHERE substr(doc_id, 1, ?) = ?",
@@ -594,6 +725,12 @@ class KeyRAGDB:
             "formulae": count("SELECT COUNT(*) FROM formulae"),
             "formulae_recognized": count(
                 "SELECT COUNT(*) FROM formulae WHERE status = 'recognized'"
+            ),
+            "flagged_documents": count(
+                "SELECT COUNT(*) FROM documents WHERE extraction_flags != ''"
+            ),
+            "flagged_nodes": count(
+                "SELECT COUNT(*) FROM nodes WHERE extraction_flags != ''"
             ),
             "schema_version": int(self.conn.execute("PRAGMA user_version").fetchone()[0]),
             "db_path": self._path,

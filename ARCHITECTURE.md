@@ -1,4 +1,4 @@
-# KeyRAG v0.1.0 — Architecture Document
+# KeyRAG — Architecture Document
 
 ## Overview
 
@@ -12,9 +12,11 @@ The system targets **<3% average CPU** on a 4C/8T i5-10300H laptop and **sub-20m
 
 ```mermaid
 flowchart TD
-    A[Document Ingest] -->|PDF/HTML/MD/TXT| B[PyMuPDF / HTML Parser]
+    A[Document Ingest / sync_dir] -->|PDF/HTML/MD/TXT| B[Decode + PyMuPDF / HTML Parser]
+    B -->|textless PDF pages, opt-in| B2[OCR Provider]
+    B2 --> C
     B --> C[Section Tree + Heading Hierarchy]
-    C --> D[Leaf Chunking (700 char target)]
+    C --> D[Leaf Chunking (700 char target, blocks intact)]
     D --> E[Distinctive Key Extraction]
     E -->|Formula blocks| F[Formula Detection (PyMuPDF stats)]
     F --> G[Hash-Cached Pending Crops (SQLite)]
@@ -33,10 +35,15 @@ flowchart TD
 
 | Format | Parser | Key Features |
 |---|---|---|
-| **PDF** (born-digital + scanned with text layer) | PyMuPDF (`fitz`) | TOC-first heading extraction, font-heuristic section parsing, formula block detection |
-| **HTML** | Custom HTML parser (`_MarkdownHTMLParser`) | Script/style stripping, heading extraction, section tree |
-| **Markdown** | Markdown heading regex | ATX/Setext headings, body extraction |
-| **Plain Text** | Numbered-heading regex + Markdown parser | Chapter/section numbering detection, uppercase heading detection |
+| **PDF** (born-digital + scanned) | PyMuPDF (`fitz`) | TOC-first heading extraction, font-heuristic section parsing, formula block detection; per-page quality flags and opt-in OCR (Tesseract/RapidOCR/custom) for pages without usable text |
+| **HTML** | Custom HTML parser (`_MarkdownHTMLParser`) | Boilerplate stripping (script/style/head/nav/header/footer/forms/hidden/cookie-promo classes), table→Markdown rows, `<pre>`→fenced code, blockquotes, alt text |
+| **Markdown** | Markdown heading regex (fence-aware) | ATX/Setext headings, fenced-code preservation, body extraction |
+| **Plain Text** | Numbered-heading regex + Markdown parser | Chapter/section numbering detection, uppercase heading detection, Unicode heading text |
+
+Text files are decoded from bytes (`utf-16`/BOM, declared charset, UTF-8, then
+cp1252 fallback). Ingestion records `extraction_quality` plus flags such as
+`ocr`, `ocr_failed`, `no_text_layer`, `low_quality`, `encoding_bom`,
+`encoding_repaired`, `code_block`, `table`, and `sidebar`.
 
 ### 1.2 Section Tree Building
 
@@ -52,6 +59,9 @@ flowchart TD
 - Target: 700 characters per chunk
 - Max: 1200 characters
 - Sentence-aware splitting with paragraph boundaries
+- Fenced/indented code, tables, and blockquotes/sidebars are indivisible
+  blocks (split only at line boundaries if a block exceeds the max), then
+  packed with neighboring text when they fit
 - Guarantees every leaf has >= 300 chars (minimum threshold)
 
 ### 1.4 Distinctive Key Extraction
@@ -68,7 +78,7 @@ The `distinctive_terms` function uses either C++ `term_counts` nanobind kernel (
 
 ### 1.5 Formula Detection (`keyrag/formulae.py`)
 
-**Pure PyMuPDF block statistics — no rendering, no OCR during ingest.**
+**Pure PyMuPDF block statistics — formula detection registers crops only and never OCRs them during ingest.** (Whole-page OCR for textless pages is the separate opt-in provider in §1.1.)
 
 Per-block scoring combines:
 
@@ -92,8 +102,9 @@ Threshold: score >= 0.5 triggers registration as pending crop.
 
 - `ingest_text(db, doc_id, title, text, source_type)` — Markdown-like text
 - `ingest_html(db, doc_id, title, html)` — HTML pages
-- `ingest_file(db, path)` — PDF/HTML/MD/TXT from path
+- `ingest_file(db, path, ocr_provider=None)` — PDF/HTML/MD/TXT from path; records source mtime/size/hash and decode/extraction flags; `ocr_provider="auto"|"tesseract"|"rapidocr"` or a provider object OCRs textless PDF pages
 - `ingest_sections(db, doc_id, source_type, title, sections)` — pre-parsed sections
+- `sync_dir(db, root)` / `KeyRAG.sync_dir` / `keyrag sync` — incremental directory sync keyed by source hash (mtime+size fallback), with dry-run, non-recursive, and keep-removed modes
 
 All entry points call `db.replace_document(document)` for atomic replace-on-reingest.
 
@@ -101,14 +112,14 @@ All entry points call `db.replace_document(document)` for atomic replace-on-rein
 
 ## 2. Storage Layer (`keyrag/db.py`)
 
-### 2.1 Schema (v3)
+### 2.1 Schema (v4)
 
 Core tables:
 
 | Table | Purpose |
 |---|---|
-| `documents` | Document metadata (doc_pk, doc_id, source_type, title, content_hash, version) |
-| `nodes` | Leaf chunks + structural parents (id, node_id, doc_pk, level, order_index, title, title_path, summary, keys, full_text, content_hash, token_est, page_start/end, extraction_quality, searchable) |
+| `documents` | Document metadata (doc_pk, doc_id, source_type, title, source_ref, content_hash, source_mtime, source_size, source_hash, extraction_flags, version) |
+| `nodes` | Leaf chunks + structural parents (id, node_id, doc_pk, level, order_index, title, title_path, summary, keys, full_text, content_hash, token_est, page_start/end, extraction_quality, extraction_flags, searchable) |
 | `node_keys` | Exact-match side table (node_pk, key_display, key_raw_lower, key_alnum_compact, key_type, weight) — **immune to porter stemming** |
 | `key_trigrams` | Trigram index for typo/prefix matching (trigram, node_pk) |
 | `meta_fts` | FTS5 virtual table: keys + title_path + summary (tokenize=porter unicode61 remove_diacritics 2); BM25 column weights 6/3/1 |
@@ -118,7 +129,7 @@ Core tables:
 | `formulae` | Detected/recognized formula blocks (formula_pk, node_pk, doc_pk, page_no, bbox, region_hash, latex, plain_text, provider, model_version, confidence, status) |
 | `formula_fts` | FTS5 on formulae.latex + plain_text, only status='recognized' rows |
 
-**Triggers** keep FTS tables in sync on node insert/delete/update and formula status changes. Schema migrations run in place: v1→v2 adds the formula tables, v2→v3 adds `field_fts`/`meta_vocab` and rebuilds `field_fts` from `nodes`.
+**Triggers** keep FTS tables in sync on node insert/delete/update and formula status changes. Schema migrations run in place: v1→v2 adds the formula tables, v2→v3 adds `field_fts`/`meta_vocab` and rebuilds `field_fts` from `nodes`, v3→v4 adds source-metadata and extraction-flag columns. `KeyRAGDB(..., read_only=True)` opens an existing v4 file without creating or migrating it.
 
 ### 2.2 WAL Mode
 

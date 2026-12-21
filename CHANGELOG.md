@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- M3 ingestion robustness: schema v4 stores source mtime/size/hash and
+  extraction-quality flags on documents/nodes (v3→v4 migration). PDF pages
+  without a usable text layer can use an opt-in OCR provider (Tesseract
+  executable or RapidOCR via the new `ocr` extra); failures are flagged rather
+  than silently indexed as good text.
+- Structure-preserving ingestion: fenced/indented code, Markdown and HTML
+  tables, and blockquotes/sidebars stay intact during chunking; the Markdown
+  parser is fence-aware; HTML boilerplate (nav/header/footer/forms/hidden or
+  cookie/promo/sidebar-classed blocks) is removed; text ingestion handles
+  UTF-16 BOMs, declared charsets, cp1252 fallback, and Unicode/multilingual
+  candidate terms and query tokens.
+- Incremental sync: `KeyRAG.sync_dir(path)` and `keyrag sync` ingest changed
+  files by source hash/mtime+size, skip unchanged files, remove vanished
+  managed documents, support dry runs/non-recursive sync, and continue past
+  per-file failures.
+- Robustness tests for scanned PDFs (fake OCR provider), malformed PDFs, the
+  file-size guard, messy HTML, and non-English UTF-16 text. Rebuilt the public
+  benchmark on schema v4 (10/10 documents; 2,518 searchable nodes; DB
+  `5222a1f1…0f5`): lexical 0.8615 recall@5 / 0.7415 MRR, gated BGE 0.9231 /
+  0.8022, gated E5 0.9154 / 0.7915.
 - M2 retrieval quality: schema v3 adds an external-content combined fielded
   FTS5 index (`field_fts`: title_path/keys/summary/body, porter) plus
   `meta_vocab` (`fts5vocab`) for corpus-derived spell correction of

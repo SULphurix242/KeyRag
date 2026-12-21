@@ -37,13 +37,15 @@ keyrag-bench = "keyrag.bench:main"
 keyrag-golden = "keyrag.golden:main"
 keyrag-session = "keyrag.session:main"
 keyrag-compare = "keyrag.compare:main"
+keyrag-sync = "keyrag.sync:main"
 
 [project.optional-dependencies]
 pdf = ["PyMuPDF>=1.24"]
 fuzzy = ["rapidfuzz>=3"]
 static = ["numpy>=1.26"]
 arctic = ["numpy>=1.26", "onnxruntime>=1.20"]
-all = ["PyMuPDF>=1.24", "rapidfuzz>=3", "numpy>=1.26", "onnxruntime>=1.20"]
+ocr = ["rapidocr-onnxruntime>=1.4", "PyMuPDF>=1.24"]
+all = ["PyMuPDF>=1.24", "rapidfuzz>=3", "numpy>=1.26", "onnxruntime>=1.20", "rapidocr-onnxruntime>=1.4"]
 dev = ["pytest>=8", "build>=1.2", "twine>=5"]
 
 [tool.setuptools.packages.find]

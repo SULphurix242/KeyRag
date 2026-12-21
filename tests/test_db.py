@@ -38,7 +38,7 @@ def _doc(doc_id: str, body: str, *, summary: str = "Scheduling summary.") -> Doc
 def test_schema_and_fts_sync(tmp_path):
     db = KeyRAGDB(tmp_path / "test.db")
     try:
-        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 4
         db.replace_document(_doc("osbook", "MLFQ scheduling references CVE-2024-1234 in detail."))
         meta_hits = db.conn.execute(
             "SELECT COUNT(*) FROM meta_fts WHERE meta_fts MATCH ?", ('"scheduling"',)
@@ -85,7 +85,7 @@ def test_replace_document_removes_stale_nodes(tmp_path):
         db.close()
 
 
-def test_migrate_v2_to_v3_rebuilds_field_fts_and_vocab(tmp_path):
+def test_migrate_v2_to_v4_rebuilds_field_fts_and_vocab(tmp_path):
     path = tmp_path / "old.db"
     db = KeyRAGDB(path)
     db.replace_document(
@@ -101,13 +101,16 @@ def test_migrate_v2_to_v3_rebuilds_field_fts_and_vocab(tmp_path):
         db.conn.execute(f"DROP TRIGGER IF EXISTS {name}")
     db.conn.execute("DROP TABLE IF EXISTS meta_vocab")
     db.conn.execute("DROP TABLE IF EXISTS field_fts")
+    for column in ("source_mtime", "source_size", "source_hash", "extraction_flags"):
+        db.conn.execute(f"ALTER TABLE documents DROP COLUMN {column}")
+    db.conn.execute("ALTER TABLE nodes DROP COLUMN extraction_flags")
     db.conn.execute("PRAGMA user_version = 2")
     db.conn.commit()
     db.close()
 
     migrated = KeyRAGDB(path)
     try:
-        assert migrated.conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert migrated.conn.execute("PRAGMA user_version").fetchone()[0] == 4
         field_hits = migrated.conn.execute(
             "SELECT COUNT(*) FROM field_fts WHERE field_fts MATCH ?",
             ('"scheduling"',),
@@ -136,3 +139,47 @@ def test_parent_not_searchable(tmp_path):
         assert parents == 1
     finally:
         db.close()
+
+
+def test_source_metadata_and_extraction_flags_persist(tmp_path):
+    db = KeyRAGDB(tmp_path / "flags.db")
+    try:
+        doc = _doc("osbook", "MLFQ scheduling details.")
+        doc.source_ref = "notes/os.txt"
+        doc.source_mtime = 123.5
+        doc.source_size = 456
+        doc.source_hash = "abc123"
+        doc.nodes[1].extraction_flags = ["ocr", "low_quality"]
+        db.replace_document(doc)
+        metadata = db.document_metadata("osbook")
+        assert metadata is not None
+        assert metadata["source_mtime"] == 123.5
+        assert metadata["source_size"] == 456
+        assert metadata["source_hash"] == "abc123"
+        assert metadata["extraction_flags"] == ["low_quality", "ocr"]
+        node_flags = db.conn.execute(
+            "SELECT extraction_flags FROM nodes WHERE node_id = 'osbook:000001'"
+        ).fetchone()[0]
+        assert node_flags == "low_quality,ocr"
+        assert db.stats()["flagged_documents"] == 1
+    finally:
+        db.close()
+
+
+def test_read_only_database_rejects_writes(tmp_path):
+    import pytest
+
+    path = tmp_path / "readonly.db"
+    db = KeyRAGDB(path)
+    db.replace_document(_doc("osbook", "MLFQ scheduling details."))
+    db.close()
+
+    read_only = KeyRAGDB(path, read_only=True)
+    try:
+        assert read_only.document_metadata("osbook") is not None
+        with pytest.raises(RuntimeError, match="read-only"):
+            read_only.replace_document(_doc("other", "Other body."))
+        with pytest.raises(RuntimeError, match="read-only"):
+            read_only.delete_document("osbook")
+    finally:
+        read_only.close()
