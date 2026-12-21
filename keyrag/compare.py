@@ -298,10 +298,11 @@ class DenseBaseline:
         self._np = np
         self.embedder = embedder
         rows = db.conn.execute(
-            "SELECT node_id, title_path, full_text FROM nodes"
+            "SELECT id, node_id, title_path, full_text FROM nodes"
             " WHERE searchable = 1 ORDER BY id"
         ).fetchall()
         self.node_ids = [str(row["node_id"]) for row in rows]
+        self.node_pks = [int(row["id"]) for row in rows]
         texts = [
             f"{row['title_path'] or ''}\n{row['full_text'] or ''}"[:max_chars]
             for row in rows
@@ -610,8 +611,15 @@ def extractive_answer(query: str, packets: list[Any]) -> str:
     return f"{best_sentence} [{best_node_id}]"
 
 
-def score_answer(query: str, answer: str, packets: list[Any]) -> dict[str, Any]:
+def score_answer(
+    query: str,
+    answer: str,
+    packets: list[Any],
+    *,
+    token_counter: Callable[[str], int] | None = None,
+) -> dict[str, Any]:
     """Score citation validity and lexical claim support for one answer."""
+    count_tokens = token_counter or estimate_tokens
     packet_by_id = {str(packet.node_id): packet for packet in packets}
     citations = _CIT_RE.findall(answer)
     valid_citations = [cid for cid in citations if cid in packet_by_id]
@@ -647,8 +655,8 @@ def score_answer(query: str, answer: str, packets: list[Any]) -> dict[str, Any]:
         "claims_total": claims_total,
         "claims_cited": claims_cited,
         "claims_supported": claims_supported,
-        "answer_tokens": estimate_tokens(answer),
-        "context_tokens": estimate_tokens(format_packets(packets)),
+        "answer_tokens": count_tokens(answer),
+        "context_tokens": count_tokens(format_packets(packets)),
     }
 
 
@@ -691,6 +699,7 @@ def evaluate_answers(
     token_budget: int = 2500,
     answer_fn: Callable[[str, list[Any]], str] | None = None,
     config: QueryConfig | None = None,
+    token_counter: Callable[[str], int] | None = None,
     warmup: bool = True,
     include_details: bool = False,
 ) -> dict[str, Any]:
@@ -712,7 +721,9 @@ def evaluate_answers(
         )
         packets = result.packets
         answer = (answer_fn(query.query, packets) if answer_fn is not None else extractive_answer(query.query, packets))
-        metrics = score_answer(query.query, answer, packets)
+        metrics = score_answer(
+            query.query, answer, packets, token_counter=token_counter
+        )
         split = query.split or "all"
         records.append(
             {
@@ -818,6 +829,23 @@ def run_comparison(
                 bootstrap=bootstrap,
                 seed=seed,
             )
+            from keyrag.static_vectors import StaticVectorIndex
+
+            semantic_index = StaticVectorIndex(
+                embedder=embedder,
+                vectors=dense.matrix,
+                node_pks=dense.node_pks,
+                manifest={},
+            )
+            results["keyrag_semantic"] = evaluate_keyrag(
+                db,
+                queries,
+                top_k=top_k,
+                warmup=warmup,
+                config=QueryConfig(semantic_index=semantic_index),
+                bootstrap=bootstrap,
+                seed=seed,
+            )
             dense_info = {
                 "backend": dense_backend or type(embedder).__name__,
                 "dim": dense.dim,
@@ -843,12 +871,15 @@ def run_comparison(
     if dense_info is not None:
         report["dense_index"] = dense_info
     if include_answers:
+        counter = getattr(embedder, "count_tokens", None) if embedder is not None else None
         report["answers"] = evaluate_answers(
             db,
             queries,
             top_k=top_k,
             warmup=warmup,
             answer_fn=answer_fn,
+            config=QueryConfig(token_counter=counter) if counter else None,
+            token_counter=counter,
         )
     return report
 

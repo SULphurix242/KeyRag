@@ -2,7 +2,7 @@
 
 ## Overview
 
-KeyRAG is a **zero-neural hierarchical lexical RAG system** that enables GPU/LLM-free searching of books and papers. The core philosophy is: *SQLite is the librarian; the LLM is the reader.* All retrieval is lexical/FTS5; no local embedding models are loaded in steady state.
+KeyRAG is a **zero-neural hierarchical lexical RAG system** that enables GPU/LLM-free searching of books and papers. The core philosophy is: *SQLite is the librarian; the LLM is the reader.* Default retrieval is lexical/FTS5; no local embedding models are loaded unless the user opts into the gated semantic fallback (`QueryConfig.semantic_index`).
 
 The system targets **<3% average CPU** on a 4C/8T i5-10300H laptop and **sub-20ms query latency** at 100k searchable nodes.
 
@@ -101,7 +101,7 @@ All entry points call `db.replace_document(document)` for atomic replace-on-rein
 
 ## 2. Storage Layer (`keyrag/db.py`)
 
-### 2.1 Schema (v2)
+### 2.1 Schema (v3)
 
 Core tables:
 
@@ -111,12 +111,14 @@ Core tables:
 | `nodes` | Leaf chunks + structural parents (id, node_id, doc_pk, level, order_index, title, title_path, summary, keys, full_text, content_hash, token_est, page_start/end, extraction_quality, searchable) |
 | `node_keys` | Exact-match side table (node_pk, key_display, key_raw_lower, key_alnum_compact, key_type, weight) — **immune to porter stemming** |
 | `key_trigrams` | Trigram index for typo/prefix matching (trigram, node_pk) |
-| `meta_fts` | FTS5 virtual table: keys + title_path + summary (tokenize=porter unicode61 remove_diacritics 2) |
+| `meta_fts` | FTS5 virtual table: keys + title_path + summary (tokenize=porter unicode61 remove_diacritics 2); BM25 column weights 6/3/1 |
 | `body_fts` | FTS5 virtual table: full_text (same tokenizer) |
+| `field_fts` | Combined fielded FTS5 external-content table: title_path + keys + summary + full_text (same tokenizer), trigger-synced for searchable rows |
+| `meta_vocab` | `fts5vocab(meta_fts, 'row')` vocabulary view used for corpus-derived spell correction |
 | `formulae` | Detected/recognized formula blocks (formula_pk, node_pk, doc_pk, page_no, bbox, region_hash, latex, plain_text, provider, model_version, confidence, status) |
 | `formula_fts` | FTS5 on formulae.latex + plain_text, only status='recognized' rows |
 
-**Triggers** keep FTS tables in sync on node insert/delete/update and formula status changes.
+**Triggers** keep FTS tables in sync on node insert/delete/update and formula status changes. Schema migrations run in place: v1→v2 adds the formula tables, v2→v3 adds `field_fts`/`meta_vocab` and rebuilds `field_fts` from `nodes`.
 
 ### 2.2 WAL Mode
 
@@ -146,9 +148,10 @@ Core tables:
 - Return limited candidates (`candidate_limit=100`)
 - **SKOG**: if exactly 1 hit with coverage >= 0.5 → skip Tier 2, label confidence "high"
 
-#### Tier 2: Meta FTS5 BM25 + Gate
+#### Tier 2: Fielded Meta FTS5 BM25 + Gate
 
-- Query `meta_fts` with AND operator (all query terms must appear)
+- Query `meta_fts` with AND operator (all query terms must appear); BM25
+  column weights keys 6×, title_path 3×, summary 1×
 - **Coverage gate**: fraction of query terms present in top candidate's meta fields
 - **Margin ratio**: (2nd-best score - best score) / |best score|
 - **Decision**: if coverage >= 0.75 **and** margin >= 0.15 → confidence "high", skip widening
@@ -156,17 +159,19 @@ Core tables:
 
 #### Tier 3: Gated Widening + RRF
 
-When Tier 2 doesn't achieve "high" confidence, the following sources are activated (all over the **same narrowed candidate pool**):
+When Tier 2 doesn't achieve "high" confidence, the following sources are activated (all over the **same narrowed candidate pool**). Query tokens are alphanumeric (`[A-Za-z0-9]+`), so identifiers like `snake_case` names, paths, and flags split into matchable terms while exact identifiers also live in `node_keys`. Out-of-vocabulary query terms get corpus-derived spell corrections from `meta_vocab` (deletion-prefix match, edit distance ≤ 2, highest document frequency) added to OR-style widening only:
 
 | Source | Operator | Weight (RRF) |
 |---|---|---|
-| `meta_or` | FTS5 OR | 0.7 |
+| `meta_or` | FTS5 OR (terms + spell corrections) | 0.7 |
 | `body` | FTS5 AND then OR fallback | 0.9 |
+| `field` | `field_fts` OR over combined title/keys/summary/body | 0.8 |
 | `prefix` | FTS5 prefix on terms >= 4 chars | 0.5 |
 | `trigram` | key_trigrams overlap (>= 35% of rare grams) | 0.6 |
 | `formula` | `formula_fts` OR tokens | 1.2 |
 | `static` | Potion embed dot-product (if enabled) | `static_weight` (default 1.0) |
 | `arctic` | Arctic XS embed dot-product (if enabled) | `arctic_weight` (default 0.5) |
+| `semantic` | Gated local ONNX embed (if enabled) | `semantic_weight` (default 2.5) |
 | `fuzzy` | rapidfuzz whole-haystack ratio | 0.5 |
 | `phrase` | Verbatim phrase in body (nanobind `count_phrase` or Python fallback) | 1.2 |
 
@@ -177,6 +182,24 @@ fused[pk] += weight * (1.0 / (60 + rank))
 ```
 
 where `rank` is the 1-based position within each source's ranked list.
+
+#### Head Reranker
+
+After RRF, only the fused head (`rerank_pool=50`) is rescored with cheap
+lexical features computed from already-fetched rows; the tail keeps RRF order:
+normalized fused score + heading coverage (0.4) + body coverage (0.2) + term
+proximity (0.1) + fuzzy heading trigram match (0.3) + verbatim phrase match
+(weight 0.0 after tuning). Disable with `rerank=False`.
+
+#### Gated Semantic Fallback (optional)
+
+`QueryConfig.semantic_index` enables a local ONNX embedder (BGE-small or
+E5-small, int8 CPU) that adds a `semantic` RRF source **only when** lexical
+confidence is not high, coverage < `semantic_gate_coverage` (0.5), or exact
+matches are ambiguous (`candidate_counts["exact"] >=
+semantic_gate_exact_ambiguous`, default 10). It is never global dense fusion:
+confident exact/lexical queries never invoke the embedder, and the lexical
+path is unchanged when `semantic_index` is `None` (the default).
 
 ### 3.2 Phrase Matching
 
@@ -196,11 +219,15 @@ When union of candidates is non-empty after widening:
 
 ### 3.4 Context Assembly
 
-After RRF ranking, top-k hits are assembled into `ContextPacket` objects:
+After rerank, top-k hits are assembled into `ContextPacket` objects:
 
 - Snippet around query terms (900 char max, preserves surrounding context)
 - Parent summary (from heading tree) — token-budgeted
-- Token budget: 2500 tokens total (configurable)
+- Token budget: 2500 tokens total (configurable), enforced strictly before
+  adding each packet/parent. `QueryConfig.token_counter` enables exact counts
+  (e.g. `OnnxTextEmbedder.count_tokens`, WordPiece with CLS/SEP); otherwise a
+  conservative estimate is used. Packets record both `tokens` (exact when
+  available) and `token_est`.
 - De-duplication by `content_hash`
 
 ---
@@ -228,7 +255,21 @@ After RRF ranking, top-k hits are assembled into `ContextPacket` objects:
 - **Weight**: `arctic_weight` in QueryConfig (default 0.5)
 - **Status**: Off by default; scoped fusion at weight 0.5 preserves recall but doesn't rescue rephrase misses
 
-Both sources are **optional** behind `--static-model-dir` and `--arctic-model-dir` CLI flags. They activate only in the Tier3 widening stage and only over the already-narrowed candidate pool.
+### 4.3 Gated ONNX Semantics (`keyrag/onnx_embedder.py`)
+
+- **Models**: `bge-small-en-v1.5` (CLS pooling, query prefix) and `e5-small-v2`
+  (mean pooling, `query:` / `passage:` prefixes), int8 ONNX CPU
+- **Index**: `StaticVectorIndex` sidecar vectors + manifest keyed by node_pk,
+  rebuilt when searchable node content hashes change
+- **Scoring**: dot-product over the narrowed candidate pool (or full index only
+  when the pool is empty); RRF weight `semantic_weight=2.5`
+- **Token counting**: `count_tokens()` returns exact WordPiece counts including
+  CLS/SEP for strict context budgeting
+- **Status**: Off by default; only enabled by passing `QueryConfig(semantic_index=...)`
+  and only consulted through the semantic gate (low confidence, coverage
+  < 0.5, or ≥10 ambiguous exact matches)
+
+The static/arctic sources are **optional** behind `--static-model-dir` and `--arctic-model-dir` CLI flags. They activate only in the Tier3 widening stage and only over the already-narrowed candidate pool; the gated ONNX fallback follows the same scoped-fusion rule.
 
 ---
 
@@ -295,10 +336,13 @@ SELECT ... FROM formula_fts MATCH 'integral' ORDER BY bm25(formula_fts, 2.0, 1.0
   against `nodes.title_path`; the split is document-level (logging/sherlock held out).
 - **Metrics**: recall@5 and MRR with bootstrap 95% CIs, per class and per split.
 - **Baselines in `compare.py`**: raw FTS5 BM25, tuned fielded FTS5 (title weight,
-  prefix, trigram, RRF), single-shot grep, BGE/E5 int8 ONNX dense, and RRF hybrid.
+  prefix, trigram, RRF), single-shot grep, BGE/E5 int8 ONNX dense, RRF hybrid,
+  and gated semantic KeyRAG (`keyrag_semantic` over `StaticVectorIndex`).
 - **Answer smoke metrics**: valid citation rate, lexical claim support,
-  context/answer token counts (extractive answerer or injected answer function).
-- **Synthetic benchmark**: 100k nodes, p95 = 9.5 ms, all SLOs met
+  context/answer token counts (exact WordPiece counts when the ONNX embedder is
+  loaded; extractive answerer or injected answer function).
+- **Synthetic benchmark**: 100k nodes, overall p95 = 9.1 ms (heading 9.2 ms),
+  all SLOs met
 
 ---
 

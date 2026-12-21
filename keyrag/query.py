@@ -5,6 +5,7 @@ Reciprocal Rank Fusion merges sources without score-scale normalization.
 """
 from __future__ import annotations
 
+import bisect
 import math
 import re
 import sqlite3
@@ -87,9 +88,12 @@ class ContextPacket:
     summary: str = ""
     parent_summary: str = ""
     parent_title: str = ""
+    tokens: int = 0
 
     @property
     def token_est(self) -> int:
+        if self.tokens:
+            return self.tokens
         return estimate_tokens(self.snippet) + estimate_tokens(self.parent_summary)
 
 
@@ -118,6 +122,19 @@ class QueryConfig:
     static_weight: float = 1.0
     arctic_index: Any = None
     arctic_weight: float = 0.5
+    semantic_index: Any = None
+    semantic_weight: float = 2.5
+    semantic_gate_coverage: float = 0.5
+    semantic_gate_exact_ambiguous: int = 10
+    field_weight: float = 0.8
+    rerank: bool = True
+    rerank_pool: int = 50
+    rerank_heading_weight: float = 0.4
+    rerank_body_weight: float = 0.2
+    rerank_proximity_weight: float = 0.1
+    rerank_phrase_weight: float = 0.0
+    rerank_fuzzy_weight: float = 0.3
+    token_counter: Any = None
 
 
 def _query_tokens(query: str) -> list[str]:
@@ -218,6 +235,29 @@ def _formula_search_tokens(query: str, terms: list[str]) -> list[str]:
     return tokens[:24]
 
 
+def _fit_tokens(text: str, max_tokens: int, counter: Any) -> str:
+    """Trim text to at most max_tokens under counter (exact or estimated)."""
+    if max_tokens <= 0 or not text:
+        return ""
+    if counter(text) <= max_tokens:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if counter(text[:mid]) <= max_tokens:
+            lo = mid
+        else:
+            hi = mid - 1
+    if lo <= 0:
+        return ""
+    trimmed = text[:lo]
+    if lo < len(text):
+        cut = trimmed.rfind(" ")
+        if cut > 0:
+            trimmed = trimmed[:cut]
+    return trimmed
+
+
 def _snippet_around_terms(text: str, terms: list[str], max_chars: int = 900) -> str:
     if len(text) <= max_chars:
         return text
@@ -250,10 +290,14 @@ class QueryEngine:
         self.config = config or QueryConfig()
         self._searchable_count: int | None = None
         self._gram_df_cache: dict[str, int] = {}
+        self._term_present_cache: dict[str, bool] = {}
+        self._spell_cache: dict[str, str] = {}
 
     def refresh_stats(self) -> None:
         self._searchable_count = None
         self._gram_df_cache.clear()
+        self._term_present_cache.clear()
+        self._spell_cache.clear()
 
     # -- low-level ranked sources ------------------------------------------
     def _tier1_candidates(self, ids: list[str], limit: int) -> list[tuple[int, float]]:
@@ -298,10 +342,14 @@ class QueryEngine:
             if not safe_terms:
                 return []
             match_expr = " OR ".join(f"{term}*" for term in safe_terms)
-            order_expr = "bm25(meta_fts, 6.0, 3.0, 1.0)" if table == "meta_fts" else "bm25(body_fts)"
+            order_expr = (
+                "bm25(meta_fts, 6.0, 3.0, 1.0)" if table == "meta_fts" else f"bm25({table})"
+            )
         else:
             match_expr = _quoted_match(terms, operator)
-            order_expr = "bm25(meta_fts, 6.0, 3.0, 1.0)" if table == "meta_fts" else "bm25(body_fts)"
+            order_expr = (
+                "bm25(meta_fts, 6.0, 3.0, 1.0)" if table == "meta_fts" else f"bm25({table})"
+            )
         try:
             rows = self.db.conn.execute(
                 f"SELECT rowid AS node_pk, {order_expr} AS score FROM {table}"
@@ -311,6 +359,69 @@ class QueryEngine:
         except sqlite3.Error:
             return []
         return [(int(row[0]), float(row[1])) for row in rows]
+
+    def _term_in_index(self, term: str) -> bool:
+        cached = self._term_present_cache.get(term)
+        if cached is not None:
+            return cached
+        try:
+            present = (
+                self.db.conn.execute(
+                    "SELECT 1 FROM meta_fts WHERE meta_fts MATCH ? LIMIT 1",
+                    (_quoted_match([term]),),
+                ).fetchone()
+                is not None
+            )
+        except sqlite3.Error:
+            present = False
+        self._term_present_cache[term] = present
+        return present
+
+    def _spell_corrections(self, terms: list[str], max_corrections: int = 4) -> list[str]:
+        """Corpus-derived corrections for out-of-vocabulary query terms.
+
+        Deletion prefixes of an OOV term are matched against the meta FTS
+        vocabulary; the most frequent vocabulary term within two characters
+        wins. Only terms absent from the index are corrected.
+        """
+        corrections: list[str] = []
+        for term in terms:
+            if len(term) < 5 or self._term_in_index(term):
+                continue
+            cached = self._spell_cache.get(term)
+            if cached is not None:
+                if cached:
+                    corrections.append(cached)
+                continue
+            best: tuple[int, int, str] | None = None
+            stems = {term[:length] for length in range(4, len(term))}
+            stems.update(
+                term[:index] + term[index + 1 :] for index in range(len(term))
+            )
+            for stem in sorted(stems, key=len, reverse=True):
+                if len(stem) < 4:
+                    continue
+                try:
+                    rows = self.db.conn.execute(
+                        "SELECT term, doc FROM meta_vocab WHERE term >= ?"
+                        " AND term < ? ORDER BY doc DESC LIMIT 8",
+                        (stem, stem + "\uffff"),
+                    ).fetchall()
+                except sqlite3.Error:
+                    rows = []
+                for row in rows:
+                    candidate = str(row["term"])
+                    distance = abs(len(candidate) - len(term))
+                    if distance > 2:
+                        continue
+                    key = (-distance, int(row["doc"]), candidate)
+                    if best is None or key > best:
+                        best = key
+            correction = best[2] if best is not None else ""
+            self._spell_cache[term] = correction
+            if correction:
+                corrections.append(correction)
+        return corrections[:max_corrections]
 
     def _trigram_candidates(self, terms: list[str], ids: list[str], limit: int = 50) -> list[int]:
         grams: set[str] = set()
@@ -481,12 +592,8 @@ class QueryEngine:
         coverage = 0.0
         confidence_label = "none"
         tier_reached = "exact" if tier1_pks else "empty"
-        skip_tier2 = False
-        if len(tier1_pks) == 1 and ids:
-            coverage = self._coverage(tier1_pks[0], terms) if terms else 1.0
-            if coverage >= 0.5:
-                skip_tier2 = True
-                confidence_label = "high"
+        if len(tier1_pks) == 1 and ids and terms:
+            coverage = self._coverage(tier1_pks[0], terms)
 
         sources: dict[str, list[int]] = {}
         if tier1_pks:
@@ -494,7 +601,7 @@ class QueryEngine:
 
         meta_and: list[tuple[int, float]] = []
         meta_scores: list[float] = []
-        if not skip_tier2 and terms:
+        if terms:
             meta_and = self._fts_ranked(
                 "meta_fts", terms, operator="AND", limit=cfg.candidate_limit
             )
@@ -511,24 +618,23 @@ class QueryEngine:
                 sources["formula"] = formula_pks
         result.candidate_counts["formula"] = len(formula_pks)
 
-        if not skip_tier2 and meta_and:
+        if meta_and:
             coverage = self._coverage(meta_and[0][0], terms)
             margin = self._margin_ratio(meta_scores)
             if coverage >= cfg.high_coverage and (
                 margin >= cfg.high_margin_ratio or coverage >= 0.99
             ):
                 confidence_label = "high"
-        elif skip_tier2:
-            margin = float("inf")
         else:
             margin = self._margin_ratio(meta_scores) if meta_scores else 0.0
 
         need_widen = confidence_label != "high"
         if need_widen:
             t_widen = time.perf_counter()
+            expanded_terms = terms + self._spell_corrections(terms)
             if terms:
                 meta_or = self._fts_ranked(
-                    "meta_fts", terms, operator="OR", limit=cfg.candidate_limit
+                    "meta_fts", expanded_terms, operator="OR", limit=cfg.candidate_limit
                 )
                 if meta_or:
                     sources["meta_or"] = [pk for pk, _ in meta_or]
@@ -539,17 +645,27 @@ class QueryEngine:
                 )
                 if not body_and:
                     body_and = self._fts_ranked(
-                        "body_fts", terms, operator="OR", limit=cfg.candidate_limit
+                        "body_fts", expanded_terms, operator="OR", limit=cfg.candidate_limit
                     )
                 if body_and:
                     sources["body"] = [pk for pk, _ in body_and]
                 result.candidate_counts["body"] = len(body_and)
 
+                # Fielded BM25 over title/keys/summary/body in one index:
+                # length normalization across fields beats fusing separate
+                # meta/body rankings, especially for paraphrase queries.
+                field_or = self._fts_ranked(
+                    "field_fts", expanded_terms, operator="OR", limit=cfg.candidate_limit
+                )
+                if field_or:
+                    sources["field"] = [pk for pk, _ in field_or]
+                result.candidate_counts["field"] = len(field_or)
+
                 # Prefix expansion mainly helps when exact tokens matched
                 # nothing (typos); skip its cost when AND/OR/body already hit.
                 prefix_ranked: list[tuple[int, float]] = []
                 if not meta_and and not body_and:
-                    prefix_terms = [t for t in terms if len(t) >= 4][:8]
+                    prefix_terms = [t for t in expanded_terms if len(t) >= 4][:8]
                     prefix_ranked = self._fts_ranked(
                         "meta_fts", prefix_terms, prefix=True, limit=cfg.candidate_limit
                     )
@@ -623,6 +739,46 @@ class QueryEngine:
                 tier_reached = "widened"
             timings["tier3_widen_ms"] = (time.perf_counter() - t_widen) * 1000.0
 
+        # Gated semantic fallback (optional): only consulted when lexical
+        # confidence is not high or coverage is weak. Never global fusion.
+        ambiguous_exact = (
+            cfg.semantic_gate_exact_ambiguous > 0
+            and result.candidate_counts.get("exact", 0)
+            >= cfg.semantic_gate_exact_ambiguous
+        )
+        if cfg.semantic_index is not None and (
+            need_widen or coverage < cfg.semantic_gate_coverage or ambiguous_exact
+        ):
+            t_sem = time.perf_counter()
+            pool: list[int] = []
+            pooled: set[int] = set()
+            for ranked in sources.values():
+                for pk in ranked:
+                    if pk not in pooled:
+                        pooled.add(pk)
+                        pool.append(pk)
+            encode_queries = getattr(cfg.semantic_index.embedder, "encode_queries", None)
+            if callable(encode_queries):
+                query_vector = encode_queries([query])[0]
+            else:
+                query_vector = cfg.semantic_index.embedder.encode_one(query)
+            if pool:
+                semantic_scores = cfg.semantic_index.scores(query_vector, pool)
+                ranked_semantic = [
+                    pk
+                    for pk, _ in sorted(
+                        semantic_scores.items(), key=lambda item: (-item[1], item[0])
+                    )
+                ]
+            else:
+                ranked_semantic = cfg.semantic_index.top_all(
+                    query_vector, limit=cfg.candidate_limit
+                )
+            if ranked_semantic:
+                sources["semantic"] = ranked_semantic
+            result.candidate_counts["semantic"] = len(ranked_semantic)
+            timings["semantic_ms"] = (time.perf_counter() - t_sem) * 1000.0
+
         # Reciprocal Rank Fusion over ranked sources.
         t_fuse = time.perf_counter()
         weights = {
@@ -630,12 +786,14 @@ class QueryEngine:
             "meta_and": 1.0,
             "meta_or": 0.7,
             "body": 0.9,
+            "field": cfg.field_weight,
             "prefix": 0.5,
             "trigram": 0.6,
             "fuzzy": 0.5,
             "formula": 1.2,
             "static": cfg.static_weight,
             "arctic": cfg.arctic_weight,
+            "semantic": cfg.semantic_weight,
         }
         fused: dict[int, float] = {}
         source_sets: dict[int, set[str]] = {}
@@ -727,6 +885,8 @@ class QueryEngine:
                     source_sets.setdefault(pk, set()).add("fuzzy")
 
         ranked_pks = sorted(fused, key=lambda pk: (-fused[pk], pk))
+        if cfg.rerank and len(ranked_pks) > 1:
+            ranked_pks = self._rerank(ranked_pks, fused, rows_by_pk, terms)
         selected: list[SearchHit] = []
         deferred: list[SearchHit] = []
         seen_hashes: set[str] = set()
@@ -782,11 +942,107 @@ class QueryEngine:
         result.timings_ms = timings
         return result
 
+    # -- reranking --------------------------------------------------------------
+    @staticmethod
+    def _proximity(terms: list[str], body_tokens: list[str]) -> float:
+        """Window-based proximity: how tightly all present terms cluster."""
+        positions: dict[str, list[int]] = {}
+        for index, token in enumerate(body_tokens):
+            if token in terms:
+                positions.setdefault(token, []).append(index)
+        if len(positions) < 2:
+            return 0.0
+        anchor = min(positions, key=lambda term: len(positions[term]))
+        others = [term for term in positions if term != anchor]
+        best = math.inf
+        for start in positions[anchor]:
+            end = start
+            for term in others:
+                spots = positions[term]
+                at = bisect.bisect_left(spots, start)
+                nearest = min(
+                    (spots[i] for i in (at - 1, at) if 0 <= i < len(spots)),
+                    key=lambda pos: abs(pos - start),
+                )
+                end = max(end, nearest)
+            best = min(best, end - start + 1)
+        if not math.isfinite(best) or best <= 0:
+            return 0.0
+        return min(1.0, len(positions) / best)
+
+    def _rerank(
+        self,
+        ranked_pks: list[int],
+        fused: dict[int, float],
+        rows_by_pk: dict[int, sqlite3.Row],
+        terms: list[str],
+    ) -> list[int]:
+        """Cheap top-k rerank: heading/body coverage, proximity, phrase.
+
+        Only the fused head is rescored; the tail keeps its RRF order. All
+        features are lexical and computed from already-fetched rows.
+        """
+        cfg = self.config
+        pool = ranked_pks[: max(1, cfg.rerank_pool)]
+        tail = ranked_pks[len(pool) :]
+        unique_terms = list(dict.fromkeys(terms))[:16]
+        if not unique_terms:
+            return ranked_pks
+        term_set = set(unique_terms)
+        max_fused = max((fused.get(pk, 0.0) for pk in pool), default=0.0) or 1.0
+        scored: list[tuple[float, int, int]] = []
+        for order, pk in enumerate(pool):
+            row = rows_by_pk.get(pk)
+            if row is None:
+                continue
+            title_text = str(row["title_path"] or "")
+            doc_title = str(row["doc_title"] or "")
+            if doc_title and title_text.startswith(doc_title):
+                title_text = title_text[len(doc_title) :]
+            heading_tokens = set(_TOKEN_RE.findall(title_text.lower()))
+            body_tokens = _TOKEN_RE.findall(str(row["full_text"] or "").lower())
+            body_set = set(body_tokens)
+            heading_cov = len(term_set & heading_tokens) / len(term_set)
+            fuzzy_heading = 0.0
+            if heading_tokens:
+                for term in unique_terms:
+                    if term in heading_tokens:
+                        fuzzy_heading += 1.0
+                        continue
+                    term_grams = set(trigrams(term))
+                    if not term_grams:
+                        continue
+                    fuzzy_heading += max(
+                        (
+                            len(term_grams & set(trigrams(token)))
+                            / len(term_grams)
+                            for token in heading_tokens
+                            if abs(len(token) - len(term)) <= 2
+                        ),
+                        default=0.0,
+                    )
+                fuzzy_heading /= len(unique_terms)
+            body_cov = len(term_set & body_set) / len(term_set)
+            proximity = self._proximity(unique_terms, body_tokens)
+            phrase = 1.0 if " ".join(unique_terms) in " ".join(body_tokens) else 0.0
+            score = (
+                fused.get(pk, 0.0) / max_fused
+                + cfg.rerank_heading_weight * heading_cov
+                + cfg.rerank_body_weight * body_cov
+                + cfg.rerank_proximity_weight * proximity
+                + cfg.rerank_phrase_weight * phrase
+                + cfg.rerank_fuzzy_weight * fuzzy_heading
+            )
+            scored.append((-score, order, pk))
+        scored.sort()
+        return [pk for _, _, pk in scored] + tail
+
     # -- context assembly -------------------------------------------------------
     def assemble_context(
         self, hits: list[SearchHit], query: str, *, token_budget: int = 2500
     ) -> list[ContextPacket]:
         terms = _content_tokens(query)
+        counter = self.config.token_counter or estimate_tokens
         packets: list[ContextPacket] = []
         used_tokens = 0
         used_parents: set[int] = set()
@@ -810,18 +1066,16 @@ class QueryEngine:
                 break
             max_chars = min(900, max(200, remaining * 4))
             snippet = _snippet_around_terms(hit.full_text, terms, max_chars=max_chars)
-            snippet_tokens = estimate_tokens(snippet)
-            if packets and snippet_tokens > remaining:
-                continue
-            if not packets and snippet_tokens > remaining:
-                snippet = snippet[: max(200, remaining * 4)]
-                snippet_tokens = estimate_tokens(snippet)
+            snippet = _fit_tokens(snippet, remaining, counter)
+            snippet_tokens = counter(snippet)
+            if not snippet or snippet_tokens <= 0:
+                break
 
             parent_title, parent_summary = "", ""
             parent_cost = 0
             if hit.parent_id is not None and hit.parent_id not in used_parents:
                 parent_title, parent_summary = parent_info(hit.parent_id)
-                parent_cost = estimate_tokens(parent_summary)
+                parent_cost = counter(parent_summary)
                 if parent_summary and snippet_tokens + parent_cost > remaining:
                     parent_title, parent_summary, parent_cost = "", "", 0
                 elif parent_summary:
@@ -840,6 +1094,7 @@ class QueryEngine:
                     summary=hit.summary,
                     parent_summary=parent_summary,
                     parent_title=parent_title,
+                    tokens=snippet_tokens + parent_cost,
                 )
             )
             used_tokens += snippet_tokens + parent_cost

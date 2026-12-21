@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- M2 retrieval quality: schema v3 adds an external-content combined fielded
+  FTS5 index (`field_fts`: title_path/keys/summary/body, porter) plus
+  `meta_vocab` (`fts5vocab`) for corpus-derived spell correction of
+  out-of-vocabulary terms; v2 databases migrate in place and rebuild
+  `field_fts`; `integrity_check` covers it.
+- Query engine: fielded BM25 source, weighted `meta_fts` BM25, lexical head
+  reranker (heading/fuzzy-heading/body coverage + term proximity; phrase
+  weight 0 after tuning), code-aware identifier keys/splitting, and optional
+  **gated** semantic fallback (`QueryConfig.semantic_index`,
+  `semantic_weight=2.5`) triggered only on low lexical confidence, coverage
+  < 0.5, or ≥10 ambiguous exact matches — never global dense fusion.
+- Exact token budgeting: `OnnxTextEmbedder.count_tokens()` (WordPiece with
+  CLS/SEP) feeds `QueryConfig.token_counter`; `ContextPacket.tokens` and
+  `assemble_context` enforce the budget with exact counts when available.
+- `keyrag compare` gains the `keyrag_semantic` strategy and reports exact
+  answer token counts. Updated public benchmark numbers (130 queries, 2,537
+  searchable nodes, top-5, schema v3): KeyRAG lexical 0.8769 recall@5 / 0.7321
+  MRR (up from 0.7846 / 0.5832); gated BGE semantic 0.9385 / 0.7846; gated E5
+  semantic 0.9154 / 0.7681; BGE dense 0.8923 / 0.7605; raw FTS5 0.8154 /
+  0.6788. Lexical p95 12.7 ms (benchmark) and 9.1 ms (100k synthetic).
 - Add the reproducible public benchmark for M1: a pinned 10-document corpus
   (`benchmarks/corpus_manifest.json` + `scripts/build_bench_corpus.py`, with
   download SHA-256 verification and a deterministic DB), 130 handwritten

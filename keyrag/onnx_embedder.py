@@ -276,6 +276,10 @@ class OnnxTextEmbedder:
     def encode_one(self, text: str) -> Any:
         return self.encode([text])[0]
 
+    def count_tokens(self, text: str) -> int:
+        """Exact WordPiece token count (with CLS/SEP, not truncated)."""
+        return len(self._body_ids_batch([text])[0]) + 2
+
     def encode_queries(self, queries: list[str]) -> Any:
         return self._encode_prefixed(queries, self._query_prefix)
 

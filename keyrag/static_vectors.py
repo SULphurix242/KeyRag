@@ -247,7 +247,12 @@ class StaticVectorIndex:
         texts = [
             f"{row['title_path']}. {row['full_text']}" for row in rows
         ]
-        vectors = embedder.encode(texts) if texts else np.zeros((0, embedder.dim), dtype=np.float32)
+        if texts:
+            encode_passages = getattr(embedder, "encode_passages", None)
+            encode = encode_passages if callable(encode_passages) else embedder.encode
+            vectors = encode(texts)
+        else:
+            vectors = np.zeros((0, embedder.dim), dtype=np.float32)
         npy_path, manifest_path = cls.sidecar_paths(db_path, kind)
         npy_path.parent.mkdir(parents=True, exist_ok=True)
         np.save(str(npy_path), vectors.astype("<f4"))

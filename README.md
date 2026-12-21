@@ -6,10 +6,13 @@ designed as an in-process library for agent harnesses and local tools.
 KeyRAG is a Python-first retrieval layer designed to run cool on a laptop CPU
 and be embedded directly in a harness (no server, GUI, or background worker):
 
-- **No local LLM or embedding-model inference** during ingestion or search.
+- **No local LLM or embedding-model inference** by default during ingestion or
+  search. An optional local ONNX embedder can rescore results, but only as a
+  gated fallback — never as global dense fusion.
 - **SQLite (WAL) + FTS5** does all ranking in compiled code in one file.
-- Search is a gated waterfall: exact keys → metadata BM25 → widened lexical
-  search (OR / prefix / trigram / body FTS) → Reciprocal Rank Fusion.
+- Search is a gated waterfall: exact keys → fielded BM25 → widened lexical
+  search (OR / prefix / trigram / body FTS / corpus spell correction) → head
+  rerank → Reciprocal Rank Fusion.
 - A GPU-hosted or BYOK LLM receives small, cited evidence packets only at
   answer time. Search-only mode works with no LLM at all.
 
@@ -139,11 +142,15 @@ Ingest (per document, atomic replace):
   -> extractive summaries + DF-distinctive keys + exact keys/aliases
   -> SQLite: documents / nodes / node_keys / key_trigrams
              meta_fts (keys+title+summary) / body_fts (full_text)
+             field_fts (title_path+keys+summary+body) / meta_vocab (vocabulary)
 
 Query (cheap -> expensive, early exits):
-  Tier 1 exact node_keys -> Tier 2 meta BM25 + coverage gate
-  -> Tier 3 widening (OR, prefix, trigram, body BM25, optional RapidFuzz)
-  -> RRF -> hash dedup -> parent cap -> token-capped packets
+  Tier 1 exact node_keys -> Tier 2 fielded BM25 + coverage gate
+  -> Tier 3 widening (OR, prefix, trigram, body BM25, corpus spell correction,
+     optional RapidFuzz) -> head rerank -> RRF
+  -> optional gated semantic rescore (low confidence, low coverage, or
+     ambiguous exact matches only)
+  -> hash dedup -> parent cap -> token-capped packets
   -> LLM (BYOK) with citation validation, or empty-hit short-circuit
 ```
 
@@ -151,10 +158,12 @@ Storage invariants:
 
 - Searchable rows are bounded leaf chunks; structural parents hold
   titles/summaries/pointers without duplicating prose.
-- Both FTS5 tables are external-content and trigger-synced for searchable
-  rows only.
+- All three FTS5 tables are external-content and trigger-synced for searchable
+  rows only; `meta_vocab` is an `fts5vocab` view over `meta_fts` used for
+  corpus-derived spell correction.
 - Re-ingesting a document replaces its nodes in one transaction.
-- `PRAGMA user_version` tracks schema migrations from day one.
+- `PRAGMA user_version` tracks schema migrations from day one (currently
+  schema v3: v2 databases migrate in place and rebuild `field_fts`).
 
 ## Benchmark (public corpus)
 
@@ -169,7 +178,8 @@ The corpus is 10 open documents (Python docs for `sqlite3`, `argparse`,
 Holmes), ingested from pinned URLs: **2,985 nodes / 2,537 searchable**.
 Downloads and the SQLite DB are cached under gitignored `benchmarks/corpus/`;
 the build script verifies every file against the committed SHA-256 and the
-resulting DB hash is recorded (`c7916282…d643e9` for the current corpus).
+resulting DB hash is recorded (`da5633ec…18c8f9` for the current corpus,
+schema v3).
 `logging` and `sherlock` are held out (24 queries); the other 8 documents form
 the dev split (106 queries). Splits are document-level: no document appears in
 both.
@@ -179,31 +189,36 @@ both.
 python scripts/build_bench_corpus.py
 keyrag compare --corpus benchmarks/corpus --queries benchmarks/queries.json \
     --out report.json
-# Dense/hybrid baselines (downloads a ~34 MB quantized ONNX model once):
+# Dense/hybrid baselines and the gated semantic KeyRAG variant
+# (downloads a ~34 MB quantized ONNX model once):
 keyrag compare --corpus benchmarks/corpus --queries benchmarks/queries.json \
     --model-dir ~/.cache/keyrag/bge --dense-backend bge --download-model bge
 ```
 
-Results (2026-12-19, `top_k=5`, 130 queries, reference VM/Python 3.14 host,
-95% bootstrap CIs with 1,000 resamples and seed 0; BGE =
+Results after M2 (2026-12-20, `top_k=5`, 130 queries, reference VM/Python 3.14
+host, 95% bootstrap CIs with 1,000 resamples and seed 0; BGE =
 `bge-small-en-v1.5` int8 ONNX, E5 = `e5-small-v2` int8 ONNX):
 
 | Strategy | recall@5 [95% CI] | MRR [95% CI] | p50 / p95 |
 |---|---:|---:|---:|
-| **KeyRAG waterfall** | 0.7846 [0.7154, 0.8538] | 0.5832 [0.5088, 0.6565] | 3.7 / 9.3 ms |
-| Raw SQLite FTS5 BM25 | 0.8154 [0.7462, 0.8769] | 0.6788 [0.6044, 0.7485] | 1.4 / 2.8 ms |
-| Tuned FTS5 (title 3×, prefix, trigram) | 0.8077 [0.7385, 0.8769] | 0.7006 [0.6314, 0.7686] | 5.1 / 11.0 ms |
-| Grep (single-shot) | 0.8077 [0.7385, 0.8769] | 0.6337 [0.5613, 0.7032] | 4.7 / 9.0 ms |
-| BGE-small dense | **0.8923** [0.8385, 0.9462] | 0.7605 [0.6994, 0.8223] | 13.5 / 19.6 ms |
-| BGE-small hybrid RRF | 0.8769 [0.8154, 0.9308] | 0.7563 [0.6910, 0.8188] | 25.8 / 45.5 ms |
-| E5-small dense | 0.8692 [0.8154, 0.9308] | 0.7482 [0.6821, 0.8136] | 7.6 / 14.5 ms |
-| E5-small hybrid RRF | 0.8692 [0.8077, 0.9231] | **0.7736** [0.7077, 0.8326] | 18.2 / 38.2 ms |
+| **KeyRAG + gated BGE semantic** | **0.9385** [0.8923, 0.9769] | **0.7846** [0.7254, 0.8444] | 9.6 / 17.1 ms |
+| **KeyRAG + gated E5 semantic** | 0.9154 [0.8615, 0.9615] | 0.7681 [0.7100, 0.8297] | 8.8 / 18.2 ms |
+| **KeyRAG lexical (no model)** | 0.8769 [0.8231, 0.9308] | 0.7321 [0.6660, 0.7992] | 5.7 / 12.7 ms |
+| Raw SQLite FTS5 BM25 | 0.8154 [0.7462, 0.8769] | 0.6788 [0.6044, 0.7485] | 1.4 / 2.6 ms |
+| Tuned FTS5 (title 3×, prefix, trigram) | 0.8077 [0.7385, 0.8769] | 0.7006 [0.6314, 0.7686] | 4.8 / 10.3 ms |
+| Grep (single-shot) | 0.8077 [0.7385, 0.8769] | 0.6337 [0.5613, 0.7032] | 4.4 / 8.8 ms |
+| BGE-small dense | 0.8923 [0.8385, 0.9462] | 0.7605 [0.6994, 0.8223] | 10.4 / 17.0 ms |
+| BGE-small hybrid RRF | 0.8769 [0.8154, 0.9308] | 0.7563 [0.6910, 0.8188] | 21.3 / 36.0 ms |
+| E5-small dense | 0.8692 [0.8154, 0.9308] | 0.7482 [0.6821, 0.8136] | 10.1 / 14.7 ms |
+| E5-small hybrid RRF | 0.8692 [0.8077, 0.9231] | 0.7736 [0.7077, 0.8326] | 21.2 / 35.2 ms |
 
 Dev vs. held-out documents (recall@5 / MRR):
 
 | Strategy | dev (n=106) | holdout (n=24) |
 |---|---:|---:|
-| KeyRAG | 0.7453 / 0.5561 | 0.9583 / 0.7028 |
+| KeyRAG + gated BGE | 0.9340 / 0.7862 | 0.9583 / 0.7778 |
+| KeyRAG + gated E5 | 0.9151 / 0.7675 | 0.9167 / 0.7708 |
+| KeyRAG lexical | 0.8585 / 0.7237 | 0.9583 / 0.7687 |
 | Raw FTS5 | 0.8302 / 0.6785 | 0.7500 / 0.6806 |
 | Tuned FTS5 | 0.8113 / 0.7028 | 0.7917 / 0.6910 |
 | Grep | 0.8208 / 0.6145 | 0.7500 / 0.7188 |
@@ -212,16 +227,43 @@ Dev vs. held-out documents (recall@5 / MRR):
 | E5 dense | 0.8962 / 0.7541 | 0.7500 / 0.7222 |
 | E5 hybrid | 0.8774 / 0.7799 | 0.8333 / 0.7458 |
 
-**What this says:** KeyRAG is not the best retriever on this benchmark yet.
-Its one clear class win is typo queries (recall@5 1.00 vs 0.43 for tuned
-FTS5/grep and 0.86 for BGE dense); FTS5 and dense models beat it overall and on
-identifiers/headings, and dense is strongest overall. The holdout split
-flatters KeyRAG because many held-out targets are whole Sherlock stories
-(dozens of chunks each), so treat dev as the informative split. KeyRAG is the
-only strategy that needs no model file, and its p95 (9.3 ms) is below dense
-inference (19.6 ms), though dense index construction (~92 s) is excluded.
-These results are the direct motivation for the M2 roadmap items (gated
-semantic fallback, fielded BM25, code-aware tokenization, reranking).
+**What this says:** M2 closed the lexical gap without a model: KeyRAG's
+lexical waterfall now beats raw/tuned FTS5 and grep overall, on natural
+queries (0.8539 recall@5 vs. 0.809 for FTS5/dense) and on typos (1.00 vs.
+0.43–0.57 for FTS5/grep), at 12.7 ms p95. With the gated BGE semantic fallback
+it is the strongest strategy overall (0.9385 recall@5 / 0.7846 MRR, including
+0.9326 natural recall) and wins identifiers (1.0) and typos (1.0); E5 gated is
+close behind (0.9154) at similar latency. The fallback triggers only on low
+lexical confidence, coverage < 0.5, or ≥10 ambiguous exact matches, so exact
+queries still pay no embedding cost. The holdout split still flatters KeyRAG
+because many held-out targets are whole Sherlock stories (dozens of chunks
+each), so treat dev as the informative split. Phrase queries are only n=2 —
+do not read much into that class. Dense index construction (~90–95 s here) is
+excluded from latency; lexical p95 stays under the 20 ms target and the
+synthetic 100k-node run measures 9.1 ms overall p95.
+
+Optional gated semantic fallback usage:
+
+```python
+from keyrag.db import KeyRAGDB
+from keyrag.onnx_embedder import OnnxTextEmbedder
+from keyrag.query import QueryConfig, QueryEngine
+from keyrag.static_vectors import StaticVectorIndex
+
+db = KeyRAGDB("benchmarks/corpus/keyrag.db")
+embedder = OnnxTextEmbedder("/path/to/bge-model", backend="bge")
+index = StaticVectorIndex.load_or_build(db, embedder, "benchmarks/corpus/keyrag.db")
+engine = QueryEngine(db, QueryConfig(semantic_index=index))
+result = engine.search("how do HTTP caches store responses?", top_k=5)
+```
+
+Requires `numpy` + `onnxruntime` (included in `keyrag[all]`) and a model
+directory, e.g. from `keyrag.onnx_embedder.download_onnx_model("bge", path)`.
+`QueryConfig.semantic_weight` (default 2.5) controls the RRF weight when the
+gate fires; `semantic_gate_coverage` (default 0.5) and
+`semantic_gate_exact_ambiguous` (default 10) tune the gate. Passing
+`token_counter=embedder.count_tokens` enables exact WordPiece token budgeting.
+The benchmark's `keyrag_semantic` row uses this same gated path.
 
 ### Benchmark caveats
 
@@ -233,13 +275,14 @@ semantic fallback, fielded BM25, code-aware tokenization, reranking).
   by an external annotator.
 - **Baselines are strong but not exhaustively tuned.** Dense models use the
   correct query/passage prefixes with int8 ONNX, but there is no reranker and
-  the hybrid uses one fixed RRF weighting. Dense index build (~92–96 s here)
+  the hybrid uses one fixed RRF weighting. Dense index build (~90–95 s here)
   is pure-Python WordPiece tokenization over 2,537 chunks; query latency
   includes encoding but not the build.
 - **Answer metrics are a pipeline smoke test.** A deterministic extractive
   answerer produces valid-citation rate 1.0, unsupported-claim rate 0.0, and
-  ~1,352 context tokens / ~56 answer tokens per query. That checks citation
-  plumbing, not the faithfulness of a real LLM.
+  1,394 context tokens (p95 1,881, exact WordPiece counts) / 63 answer tokens
+  per query on average. That checks citation plumbing, not the faithfulness of
+  a real LLM.
 - **Scope.** English technical docs and prose only; PDF text via PyMuPDF; no
   OCR garbage, non-English text, or multi-domain personal corpora.
 
@@ -274,7 +317,11 @@ Cold mode uses a fresh DB connection per query (OS page cache may still be
 warm; treat it as "cold connection", not a guaranteed cold filesystem cache).
 
 SLO targets on an i5-10300H-class machine: exact lookup <5 ms; full waterfall
-p95 <20 ms at 100k warm searchable nodes.
+p95 <20 ms at 100k warm searchable nodes. Current synthetic run (schema v3,
+100,000 searchable nodes, 104 queries): overall p50 2.64 ms / p95 9.07 ms;
+exact_id p95 2.9 ms, heading p95 9.2 ms, body_phrase p95 0.3 ms; the 4-query
+rephrase class is slower (p95 63 ms) and too small to treat as a stable
+latency estimate.
 
 Reference environment for all numbers in this README: VMware VM
 (AMD Ryzen 5 5600X presented as 4 vCPUs / 2 sockets × 2 cores, 7.7 GiB RAM,
@@ -322,17 +369,12 @@ components — they are not rewrite targets.
   Pages without a usable text layer are flagged via `extraction_quality`;
   full-page OCR remains a future provider behind the seam in `keyrag/ingest.py`.
 - Heading detection for PDFs is heuristic (font size/bold/numbering).
-- Paraphrase recall is baseline-only in v1.1 by design. Two dense trials
-  are implemented behind golden-CLI flags but stay **off by default** after
-  measuring neutral-to-negative fusion effects on the real golden set:
-  potion-retrieval-32M static vectors (`--static-model-dir`, pure-NumPy
-  WordPiece + mean pooling verified against the reference ONNX graph;
-  rephrase 0.78→0.67 at weight 1.0, parity at 0.3–0.6) and Arctic Embed XS
-  int8 ONNX (`--arctic-model-dir`, own WordPiece implementation;
-  rephrase unchanged 7/9 at weight 0.5 with typo/body preserved). Neither
-  rescues the two remaining rephrase misses under scoped RRF fusion;
-  global-blend experiments showed the same ceiling once lexical
-  multi-source stacking is accounted for.
+- M2 semantic support is **off by default and gated**: pass
+  `QueryConfig(semantic_index=...)` to enable the local ONNX fallback for low
+  confidence, low coverage, or ambiguous exact matches. It is never global
+  dense fusion, and the default lexical path needs no model file. The older
+  potion-retrieval-32M static vectors (`--static-model-dir`) and Arctic Embed
+  XS (`--arctic-model-dir`) sources remain optional and off by default.
 
 ## Offline formula OCR (optional)
 

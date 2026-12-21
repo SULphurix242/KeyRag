@@ -2,7 +2,7 @@ import pytest
 
 from keyrag.db import KeyRAGDB
 from keyrag.ingest import ingest_file, ingest_text
-from keyrag.query import QueryEngine
+from keyrag.query import QueryConfig, QueryEngine
 
 MARKDOWN = """# Operating Systems
 
@@ -72,6 +72,65 @@ def test_context_token_budget(engine):
     result = q.search("scheduler quantum timer", top_k=5, token_budget=300)
     assert result.packets
     assert sum(packet.token_est for packet in result.packets) <= 300 + 50
+
+
+def test_context_token_budget_with_exact_counter(engine):
+    db, _ = engine
+    counter = lambda text: len(text.split())
+    q = QueryEngine(db, QueryConfig(token_counter=counter))
+    result = q.search("scheduler quantum timer", top_k=5, token_budget=60)
+    assert result.packets
+    assert all(packet.tokens for packet in result.packets)
+    assert sum(packet.token_est for packet in result.packets) <= 60
+
+
+def test_fielded_source_and_spell_correction(engine):
+    _, q = engine
+    result = q.search("zebra quasar memory paging", top_k=5)
+    assert result.candidate_counts.get("field", 0) > 0
+    corrections = q._spell_corrections(["schedular"])
+    assert corrections and corrections[0].startswith("schedul")
+
+
+def test_proximity_prefers_tight_windows():
+    assert QueryEngine._proximity(["alpha", "beta"], ["alpha", "beta"]) == 1.0
+    tight = QueryEngine._proximity(["alpha", "beta"], ["alpha", "x", "beta"])
+    loose = QueryEngine._proximity(
+        ["alpha", "beta"], ["alpha", "x", "x", "x", "x", "beta"]
+    )
+    assert tight > loose > 0
+
+
+class _FakeEmbedder:
+    def encode_one(self, text):
+        return [1.0, 0.0]
+
+
+class _FakeSemanticIndex:
+    def __init__(self):
+        self.embedder = _FakeEmbedder()
+        self.calls = 0
+
+    def scores(self, query_vector, candidate_pks):
+        self.calls += 1
+        return {pk: 1.0 / (rank + 1) for rank, pk in enumerate(candidate_pks)}
+
+    def top_all(self, query_vector, limit=50):
+        self.calls += 1
+        return []
+
+
+def test_semantic_fallback_is_gated(engine):
+    db, _ = engine
+    index = _FakeSemanticIndex()
+    q = QueryEngine(db, QueryConfig(semantic_index=index))
+    widened = q.search("zebra quasar memory paging", top_k=5, assemble=False)
+    assert widened.candidate_counts.get("semantic", 0) > 0
+    assert index.calls > 0
+
+    confident = q.search("Scheduling", top_k=5, assemble=False)
+    assert confident.confidence_label == "high"
+    assert "semantic" not in confident.candidate_counts
 
 
 def test_no_hits(engine):

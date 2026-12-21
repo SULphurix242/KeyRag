@@ -37,6 +37,14 @@ def test_wordpiece_fallback():
     assert embedder._wordpiece("nope") == [0]
 
 
+def test_count_tokens_includes_special_tokens():
+    from keyrag.onnx_embedder import OnnxTextEmbedder
+
+    embedder = object.__new__(OnnxTextEmbedder)
+    embedder._body_ids_batch = lambda texts: [[1, 2, 3, 4, 5, 6] for _ in texts]
+    assert embedder.count_tokens("anything") == 8
+
+
 def test_file_sha256(tmp_path):
     target = tmp_path / "x.txt"
     target.write_text("abc")

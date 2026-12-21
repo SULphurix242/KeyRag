@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 SOURCE_TYPES = frozenset({"book", "paper", "web"})
 # Key types eligible for trigram explosion (bounded row growth).
 TRIGRAM_KEY_TYPES = frozenset({"acronym", "entity", "code", "formula", "alias", "heading"})
@@ -282,8 +282,58 @@ BEGIN
 END;
 """
 
-_SCHEMA = _BASE_SCHEMA + _FORMULAE_DDL
+_FIELD_FTS_DDL = """
+CREATE VIRTUAL TABLE IF NOT EXISTS field_fts USING fts5(
+    title_path, keys, summary, full_text,
+    content='nodes', content_rowid='id',
+    tokenize='porter unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER IF NOT EXISTS nodes_field_ai AFTER INSERT ON nodes
+WHEN NEW.searchable = 1
+BEGIN
+    INSERT INTO field_fts(rowid, title_path, keys, summary, full_text)
+        VALUES (NEW.id, NEW.title_path, NEW.keys, NEW.summary, NEW.full_text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS nodes_field_ad AFTER DELETE ON nodes
+WHEN OLD.searchable = 1
+BEGIN
+    INSERT INTO field_fts(field_fts, rowid, title_path, keys, summary, full_text)
+        VALUES ('delete', OLD.id, OLD.title_path, OLD.keys, OLD.summary, OLD.full_text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS nodes_field_au AFTER UPDATE ON nodes
+WHEN OLD.searchable = 1 AND NEW.searchable = 1 AND (
+    OLD.title_path IS NOT NEW.title_path OR OLD.keys IS NOT NEW.keys
+    OR OLD.summary IS NOT NEW.summary OR OLD.full_text IS NOT NEW.full_text)
+BEGIN
+    INSERT INTO field_fts(field_fts, rowid, title_path, keys, summary, full_text)
+        VALUES ('delete', OLD.id, OLD.title_path, OLD.keys, OLD.summary, OLD.full_text);
+    INSERT INTO field_fts(rowid, title_path, keys, summary, full_text)
+        VALUES (NEW.id, NEW.title_path, NEW.keys, NEW.summary, NEW.full_text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS nodes_field_au_to_searchable AFTER UPDATE ON nodes
+WHEN OLD.searchable = 0 AND NEW.searchable = 1
+BEGIN
+    INSERT INTO field_fts(rowid, title_path, keys, summary, full_text)
+        VALUES (NEW.id, NEW.title_path, NEW.keys, NEW.summary, NEW.full_text);
+END;
+
+CREATE TRIGGER IF NOT EXISTS nodes_field_au_from_searchable AFTER UPDATE ON nodes
+WHEN OLD.searchable = 1 AND NEW.searchable = 0
+BEGIN
+    INSERT INTO field_fts(field_fts, rowid, title_path, keys, summary, full_text)
+        VALUES ('delete', OLD.id, OLD.title_path, OLD.keys, OLD.summary, OLD.full_text);
+END;
+
+CREATE VIRTUAL TABLE IF NOT EXISTS meta_vocab USING fts5vocab(meta_fts, 'row');
+"""
+
+_SCHEMA = _BASE_SCHEMA + _FORMULAE_DDL + _FIELD_FTS_DDL
 _MIGRATION_1_TO_2 = _FORMULAE_DDL
+_MIGRATION_2_TO_3 = _FIELD_FTS_DDL + "\nINSERT INTO field_fts(field_fts) VALUES('rebuild');\n"
 
 
 class KeyRAGDB:
@@ -314,6 +364,10 @@ class KeyRAGDB:
         if version == 1:
             # v1 -> v2: additive formulae schema only; existing rows untouched.
             self.conn.executescript(_MIGRATION_1_TO_2)
+            version = 2
+        if version == 2:
+            # v2 -> v3: additive combined field FTS index, rebuilt from nodes.
+            self.conn.executescript(_MIGRATION_2_TO_3)
             with self.conn:
                 self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             return
@@ -354,7 +408,7 @@ class KeyRAGDB:
         result: dict[str, Any] = {}
         was_in_transaction = self.conn.in_transaction
         result["pragma"] = self.conn.execute("PRAGMA integrity_check").fetchone()[0]
-        for table in ("meta_fts", "body_fts", "formula_fts"):
+        for table in ("meta_fts", "body_fts", "field_fts", "formula_fts"):
             try:
                 self.conn.execute(f"INSERT INTO {table}({table}) VALUES('integrity-check')")
                 result[table] = "ok"

@@ -106,6 +106,7 @@ def test_compare_with_dense_and_hybrid(sample_db):
         "grep",
         "dense",
         "hybrid",
+        "keyrag_semantic",
     }
     assert report["dense_index"]["backend"] == "fake"
     assert report["dense_index"]["vectors"] == 2

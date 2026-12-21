@@ -38,7 +38,7 @@ def _doc(doc_id: str, body: str, *, summary: str = "Scheduling summary.") -> Doc
 def test_schema_and_fts_sync(tmp_path):
     db = KeyRAGDB(tmp_path / "test.db")
     try:
-        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == 3
         db.replace_document(_doc("osbook", "MLFQ scheduling references CVE-2024-1234 in detail."))
         meta_hits = db.conn.execute(
             "SELECT COUNT(*) FROM meta_fts WHERE meta_fts MATCH ?", ('"scheduling"',)
@@ -46,10 +46,15 @@ def test_schema_and_fts_sync(tmp_path):
         body_hits = db.conn.execute(
             "SELECT COUNT(*) FROM body_fts WHERE body_fts MATCH ?", ('"mlfq"',)
         ).fetchone()[0]
+        field_hits = db.conn.execute(
+            "SELECT COUNT(*) FROM field_fts WHERE field_fts MATCH ?", ('"scheduling"',)
+        ).fetchone()[0]
         assert meta_hits == 1
         assert body_hits == 1
+        assert field_hits == 1
         assert db.integrity_check()["meta_fts"] == "ok"
         assert db.integrity_check()["body_fts"] == "ok"
+        assert db.integrity_check()["field_fts"] == "ok"
         stats = db.stats()
         assert stats["documents"] == 1
         assert stats["searchable_nodes"] == 1
@@ -78,6 +83,43 @@ def test_replace_document_removes_stale_nodes(tmp_path):
         assert version == 2
     finally:
         db.close()
+
+
+def test_migrate_v2_to_v3_rebuilds_field_fts_and_vocab(tmp_path):
+    path = tmp_path / "old.db"
+    db = KeyRAGDB(path)
+    db.replace_document(
+        _doc("osbook", "MLFQ scheduling references CVE-2024-1234 in detail.")
+    )
+    for name in (
+        "nodes_field_ai",
+        "nodes_field_ad",
+        "nodes_field_au",
+        "nodes_field_au_to_searchable",
+        "nodes_field_au_from_searchable",
+    ):
+        db.conn.execute(f"DROP TRIGGER IF EXISTS {name}")
+    db.conn.execute("DROP TABLE IF EXISTS meta_vocab")
+    db.conn.execute("DROP TABLE IF EXISTS field_fts")
+    db.conn.execute("PRAGMA user_version = 2")
+    db.conn.commit()
+    db.close()
+
+    migrated = KeyRAGDB(path)
+    try:
+        assert migrated.conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        field_hits = migrated.conn.execute(
+            "SELECT COUNT(*) FROM field_fts WHERE field_fts MATCH ?",
+            ('"scheduling"',),
+        ).fetchone()[0]
+        assert field_hits == 1
+        vocab_terms = {
+            row[0] for row in migrated.conn.execute("SELECT term FROM meta_vocab")
+        }
+        assert "schedul" in vocab_terms
+        assert migrated.integrity_check()["field_fts"] == "ok"
+    finally:
+        migrated.close()
 
 
 def test_parent_not_searchable(tmp_path):

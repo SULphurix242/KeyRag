@@ -15,12 +15,14 @@
 
 ## M2 — Retrieval quality (Weeks 2–3)
 
-- [ ] Gated semantic fallback: new optional local embedder (ONNX, CPU, ~30–130 MB), triggered only when lexical coverage/confidence is low. Never global fusion.
-- [ ] Fielded BM25 weights (title/heading/keys/summary/body), code-aware tokenization (`snake_case`, paths, flags), corpus-derived spell correction.
-- [ ] Cheap top-k reranker (heading/exact-key match, term proximity, coverage).
-- [ ] Exact token counting; stricter budget enforcement in `assemble_context`.
+- [x] Gated semantic fallback: new optional local embedder (ONNX, CPU, ~30–130 MB), triggered only when lexical coverage/confidence is low. Never global fusion.
+- [x] Fielded BM25 weights (title/heading/keys/summary/body), code-aware tokenization (`snake_case`, paths, flags), corpus-derived spell correction.
+- [x] Cheap top-k reranker (heading/exact-key match, term proximity, coverage).
+- [x] Exact token counting; stricter budget enforcement in `assemble_context`.
 
 **Exit:** paraphrase recall up on benchmark (target ≥0.85 on public set) with exact/typo/body recall not lower; lexical p95 still < 20 ms at 100k nodes.
+
+**M2 result (2026-12-20):** lexical KeyRAG reaches 0.8769 recall@5 / 0.7321 MRR (natural 0.8539, identifier 0.9444, typo 1.0, p95 12.7 ms); gated BGE semantics raises overall to 0.9385 / 0.7846 (natural 0.9326, identifier 1.0, typo 1.0, p95 17.1 ms). The 100k synthetic run measures 9.1 ms overall p95 (heading 9.2 ms; 4-query rephrase class p95 63 ms). Honest caveat: tuned FTS5 still wins the heading class (1.0 vs. 0.9286) and phrase queries are only n=2.
 
 ## M3 — Ingestion for real documents (Weeks 3–4)
 
