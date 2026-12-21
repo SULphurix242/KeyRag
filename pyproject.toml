@@ -38,6 +38,7 @@ keyrag-golden = "keyrag.golden:main"
 keyrag-session = "keyrag.session:main"
 keyrag-compare = "keyrag.compare:main"
 keyrag-sync = "keyrag.sync:main"
+keyrag-mcp = "keyrag.mcp:main"
 
 [project.optional-dependencies]
 pdf = ["PyMuPDF>=1.24"]

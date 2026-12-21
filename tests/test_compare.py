@@ -7,6 +7,7 @@ from keyrag.compare import (
     GrepBaseline,
     TunedFTS5Baseline,
     _bootstrap_interval,
+    check_regression,
     evaluate_answers,
     evaluate_fts5,
     evaluate_keyrag,
@@ -151,6 +152,43 @@ def test_bootstrap_interval_and_split_metrics(sample_db):
     assert report["by_split"]["dev"]["n"] == 1
     assert report["by_split"]["holdout"]["n"] == 1
     assert "recall@2_ci95" in report["overall"]
+
+
+def test_check_regression_gate():
+    baseline = {
+        "top_k": 5,
+        "results": {
+            "keyrag": {
+                "overall": {"recall@5": 0.86},
+                "by_class": {
+                    "natural": {"n": 89, "recall@5": 0.83},
+                    "phrase": {"n": 2, "recall@5": 0.50},
+                },
+            },
+            "dense": {"overall": {"recall@5": 0.90}},
+        },
+    }
+
+    def report(keyrag_overall, natural, phrase=0.50):
+        return {
+            "top_k": 5,
+            "results": {
+                "keyrag": {
+                    "overall": {"recall@5": keyrag_overall},
+                    "by_class": {
+                        "natural": {"n": 89, "recall@5": natural},
+                        "phrase": {"n": 2, "recall@5": phrase},
+                    },
+                }
+            },
+        }
+
+    assert check_regression(report(0.85, 0.82), baseline) == []
+    failures = check_regression(report(0.80, 0.70), baseline)
+    assert any("keyrag overall" in failure for failure in failures)
+    assert any("keyrag/natural" in failure for failure in failures)
+    # Tiny classes are skipped; strategies absent from the run are skipped.
+    assert check_regression(report(0.86, 0.83, phrase=0.0), baseline) == []
 
 
 def test_load_queries_with_target_section(sample_db, tmp_path):

@@ -888,6 +888,48 @@ def _format_ci(ci: list[float]) -> str:
     return f"[{ci[0]:.4f}, {ci[1]:.4f}]"
 
 
+def check_regression(
+    report: dict[str, Any],
+    baseline: dict[str, Any],
+    *,
+    tolerance: float = 0.02,
+    class_tolerance: float = 0.10,
+    min_class_n: int = 5,
+) -> list[str]:
+    """Compare recall@k against a committed report; return failure messages.
+
+    Strategies or classes missing from either report are skipped, so a
+    lexical-only CI run can be checked against a full dense report. Tiny
+    classes (n < min_class_n) are skipped because one query moves them a lot.
+    """
+    recall_key = f"recall@{report['top_k']}"
+    failures: list[str] = []
+    for strategy, base in baseline.get("results", {}).items():
+        current = report["results"].get(strategy)
+        if current is None:
+            continue
+        current_overall = current["overall"][recall_key]
+        base_overall = base["overall"][recall_key]
+        if current_overall < base_overall - tolerance:
+            failures.append(
+                f"{strategy} overall {recall_key}: {current_overall:.4f}"
+                f" < baseline {base_overall:.4f} - {tolerance:.3f}"
+            )
+        for query_class, base_class in base.get("by_class", {}).items():
+            current_class = current.get("by_class", {}).get(query_class)
+            if current_class is None or int(base_class.get("n", 0)) < min_class_n:
+                continue
+            current_value = current_class[recall_key]
+            base_value = base_class[recall_key]
+            if current_value < base_value - class_tolerance:
+                failures.append(
+                    f"{strategy}/{query_class} (n={base_class['n']}) {recall_key}:"
+                    f" {current_value:.4f} < baseline {base_value:.4f}"
+                    f" - {class_tolerance:.3f}"
+                )
+    return failures
+
+
 def _print_summary(report: dict[str, Any]) -> None:
     top_k = report["top_k"]
     recall_key = f"recall@{top_k}"
@@ -1034,6 +1076,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bootstrap", type=int, default=1000, help="Bootstrap resamples")
     parser.add_argument("--seed", type=int, default=0, help="Bootstrap RNG seed")
     parser.add_argument(
+        "--baseline",
+        help="Committed report to gate against; exits non-zero on recall regression",
+    )
+    parser.add_argument(
+        "--tolerance",
+        type=float,
+        default=0.02,
+        help="Allowed overall recall@k drop below --baseline (default 0.02)",
+    )
+    parser.add_argument(
+        "--class-tolerance",
+        type=float,
+        default=0.10,
+        help="Allowed per-class recall@k drop below --baseline (default 0.10)",
+    )
+    parser.add_argument(
         "--summary-only",
         action="store_true",
         help="Omit per-query details from the JSON report",
@@ -1090,6 +1148,23 @@ def main(argv: list[str] | None = None) -> int:
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if args.baseline:
+        baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
+        failures = check_regression(
+            report,
+            baseline,
+            tolerance=args.tolerance,
+            class_tolerance=args.class_tolerance,
+        )
+        if failures:
+            print("\n[regression] FAIL", file=sys.stderr)
+            for failure in failures:
+                print(f"  {failure}", file=sys.stderr)
+            return 1
+        print(
+            f"\n[regression] PASS vs {args.baseline}"
+            f" (tolerance {args.tolerance}, class {args.class_tolerance})"
+        )
     return 0
 
 

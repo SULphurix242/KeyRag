@@ -37,12 +37,14 @@
 
 ## M4 — Harness integration + release (Weeks 5–6)
 
-- [ ] MCP server: `keyrag mcp --db docs.db` exposing `retrieve` (and optionally `ingest`) with versioned JSON schema; read-only default; works in a standard MCP client.
-- [ ] `KeyRAG` API stabilization: async wrapper (`asyncio.to_thread`), read-only mode, per-thread connection policy, context token count in payload.
-- [ ] CI: benchmark regression gates per class, fuzz/property tests for FTS query + ingest, packaging smoke tests (Linux/macOS/Windows, Python 3.11–3.14).
-- [ ] Prebuilt wheels (or pure wheel fallback); configure PyPI trusted publisher; bump to `0.2.0`; update README/CHANGELOG.
+- [x] MCP server: `keyrag mcp --db docs.db` exposing `retrieve` (and optionally `ingest`) with versioned JSON schema; read-only default; works in a standard MCP client.
+- [x] `KeyRAG` API stabilization: async wrapper (`asyncio.to_thread`), read-only mode, per-thread connection policy, context token count in payload.
+- [x] CI: benchmark regression gates per class, fuzz/property tests for FTS query + ingest, packaging smoke tests (Linux/macOS/Windows, Python 3.11–3.14).
+- [x] Prebuilt wheels (or pure wheel fallback); configure PyPI trusted publisher; bump to `0.2.0`; update README/CHANGELOG.
 
 **Exit:** fresh `pip install keyrag` works on all 3 OSes; MCP demo works; 0.2.0 live; benchmark report + corpus checksums committed.
+
+**M4 result (2026-12-21):** MCP server verified end-to-end over stdio (initialize/tools list/retrieve/stats; ingest tools only with `--allow-ingest`); `KeyRAG` gains read-only mode, per-thread connections, async wrappers/`AsyncKeyRAG`, and context token counts; CI now gates the pinned benchmark against the committed report and runs a multi-OS matrix plus packaging smoke tests. Version bumped to 0.2.0. Remaining manual step: push the `v0.2.0` tag to trigger the trusted-publishing release workflow.
 
 ## Order rationale
 

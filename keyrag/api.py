@@ -14,13 +14,17 @@ Example::
         payload = rag.retrieve("what is the scheduling policy?", top_k=5)
         prompt = f"{payload.context}\\n\\nQuestion: ..."
 
-Each :class:`KeyRAG` instance owns one SQLite connection. Use one instance per
-worker thread/process; concurrent readers across processes are supported by
-SQLite WAL mode.
+Threading policy: a ``KeyRAG`` instance keeps one SQLite connection per
+calling thread (created lazily), so file-backed instances may be shared
+across threads and used through the ``a*`` async wrappers. An ``":memory:"``
+instance is bound to its creating thread because separate connections would
+see separate databases.
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -49,9 +53,16 @@ class RetrievalPayload:
     tier_reached: str = "empty"
     timings_ms: dict[str, float] = field(default_factory=dict)
     result: QueryResult | None = field(default=None, repr=False, compare=False)
+    context_tokens: int = 0
+    token_budget: int = 0
+    schema_version: int = 1
 
     def to_dict(self) -> dict[str, Any]:
+        context_tokens = self.context_tokens or sum(
+            packet.token_est for packet in self.packets
+        )
         return {
+            "schema_version": self.schema_version,
             "query": self.query,
             "context": self.context,
             "citations": list(self.citations),
@@ -59,6 +70,8 @@ class RetrievalPayload:
             "confidence_label": self.confidence_label,
             "tier_reached": self.tier_reached,
             "timings_ms": dict(self.timings_ms),
+            "context_tokens": int(context_tokens),
+            "token_budget": int(self.token_budget),
             "packets": [
                 {
                     "node_id": packet.node_id,
@@ -69,6 +82,7 @@ class RetrievalPayload:
                     "page_start": packet.page_start,
                     "page_end": packet.page_end,
                     "snippet": packet.snippet,
+                    "tokens": int(packet.tokens),
                     "token_est": packet.token_est,
                 }
                 for packet in self.packets
@@ -87,15 +101,70 @@ class KeyRAG:
         path: str | Path = ":memory:",
         *,
         config: QueryConfig | None = None,
+        read_only: bool = False,
     ) -> None:
-        self.db = KeyRAGDB(path)
+        self._path = str(path)
+        self._config = config
+        self._read_only = bool(read_only)
+        self._local = threading.local()
+        self._owner_thread_id = threading.get_ident()
+        self._closed = False
+        self.db = KeyRAGDB(path, read_only=self._read_only)
         self.engine = QueryEngine(self.db, config)
+        self._local.db = self.db
+        self._local.engine = self.engine
+
+    # -- thread-local connections -------------------------------------------
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("KeyRAG instance is closed")
+
+    def _database(self) -> KeyRAGDB:
+        self._ensure_open()
+        db = getattr(self._local, "db", None)
+        if db is not None:
+            return db
+        if self._path == ":memory:":
+            raise RuntimeError(
+                "An in-memory KeyRAG instance is bound to its creating thread; "
+                "use a file database for cross-thread/async use or create one "
+                "instance per thread"
+            )
+        db = KeyRAGDB(self._path, read_only=self._read_only)
+        self._local.db = db
+        self._local.engine = QueryEngine(db, self._config)
+        return db
+
+    def _query_engine(self) -> QueryEngine:
+        self._database()
+        return self._local.engine
+
+    def reconfigure(self, config: QueryConfig | None) -> None:
+        """Replace the QueryConfig (e.g. to attach a semantic index)."""
+        self._config = config
+        self.engine = QueryEngine(self._database(), config)
+        self._local.engine = self.engine
+
+    def _require_writable(self) -> None:
+        self._ensure_open()
+        if self._read_only:
+            raise RuntimeError("KeyRAG database is open read-only")
 
     # -- lifecycle ---------------------------------------------------------
     def close(self) -> None:
-        self.db.close()
+        if self._closed:
+            return
+        self._closed = True
+        db = getattr(self._local, "db", None)
+        if db is not None:
+            db.close()
+            self._local.db = None
+            self._local.engine = None
+        elif threading.get_ident() == self._owner_thread_id:
+            self.db.close()
 
     def __enter__(self) -> "KeyRAG":
+        self._ensure_open()
         return self
 
     def __exit__(self, *exc: Any) -> None:
@@ -112,8 +181,9 @@ class KeyRAG:
         source_ref: str = "",
     ) -> dict[str, Any]:
         """Ingest Markdown/plain text. Re-ingesting a doc replaces it atomically."""
+        self._require_writable()
         return ingest_text(
-            self.db,
+            self._database(),
             doc_id=doc_id,
             title=title or doc_id,
             text=text,
@@ -129,8 +199,9 @@ class KeyRAG:
         title: str | None = None,
         source_ref: str = "",
     ) -> dict[str, Any]:
+        self._require_writable()
         return ingest_html(
-            self.db,
+            self._database(),
             doc_id=doc_id,
             title=title or doc_id,
             html=html,
@@ -149,10 +220,9 @@ class KeyRAG:
         ocr_dpi: int = 200,
     ) -> dict[str, Any]:
         """Ingest a PDF, HTML, Markdown, or plain-text file."""
-        if getattr(self.db, "read_only", False):
-            raise RuntimeError("KeyRAG database is open read-only")
+        self._require_writable()
         return ingest_file(
-            self.db,
+            self._database(),
             path,
             doc_id=doc_id,
             source_type=source_type,
@@ -174,10 +244,10 @@ class KeyRAG:
         ocr_dpi: int = 200,
     ) -> dict[str, Any]:
         """Incrementally synchronize supported files under ``root``."""
-        if getattr(self.db, "read_only", False) and not dry_run:
+        if self._read_only and not dry_run:
             raise RuntimeError("KeyRAG database is open read-only")
         return sync_dir(
-            self.db,
+            self._database(),
             root,
             recursive=recursive,
             delete_removed=delete_removed,
@@ -188,10 +258,11 @@ class KeyRAG:
         )
 
     def remove(self, doc_id: str) -> bool:
-        return self.db.delete_document(doc_id)
+        self._require_writable()
+        return self._database().delete_document(doc_id)
 
     def stats(self) -> dict[str, Any]:
-        return self.db.stats()
+        return self._database().stats()
 
     # -- retrieval ---------------------------------------------------------
     def search(
@@ -203,7 +274,7 @@ class KeyRAG:
         assemble: bool = True,
     ) -> QueryResult:
         """Low-level search returning full :class:`QueryResult`."""
-        return self.engine.search(
+        return self._query_engine().search(
             query,
             top_k=top_k,
             token_budget=token_budget,
@@ -218,22 +289,25 @@ class KeyRAG:
         token_budget: int = 2500,
     ) -> RetrievalPayload:
         """Search and return a prompt-ready, citation-bearing context block."""
-        result = self.engine.search(
+        result = self._query_engine().search(
             query,
             top_k=top_k,
             token_budget=token_budget,
             assemble=True,
         )
+        packets = list(result.packets)
         return RetrievalPayload(
             query=query,
-            context=format_packets(result.packets),
-            citations=[packet.node_id for packet in result.packets],
-            packets=list(result.packets),
+            context=format_packets(packets),
+            citations=[packet.node_id for packet in packets],
+            packets=packets,
             confidence=result.confidence,
             confidence_label=result.confidence_label,
             tier_reached=result.tier_reached,
             timings_ms=dict(result.timings_ms),
             result=result,
+            context_tokens=sum(packet.token_est for packet in packets),
+            token_budget=int(token_budget),
         )
 
     def answer(
@@ -251,10 +325,91 @@ class KeyRAG:
         harness's own model through ``LLMConfig``/an injected transport.
         """
         return answer_question(
-            self.engine,
+            self._query_engine(),
             question,
             llm_config=llm,
             top_k=top_k,
             token_budget=token_budget,
             min_confidence_label=min_confidence_label,
         )
+
+    # -- async wrappers (run the blocking API in a worker thread) ----------
+    async def asearch(self, *args: Any, **kwargs: Any) -> QueryResult:
+        return await asyncio.to_thread(self.search, *args, **kwargs)
+
+    async def aretrieve(self, *args: Any, **kwargs: Any) -> RetrievalPayload:
+        return await asyncio.to_thread(self.retrieve, *args, **kwargs)
+
+    async def aanswer(self, *args: Any, **kwargs: Any) -> AnswerResult:
+        return await asyncio.to_thread(self.answer, *args, **kwargs)
+
+    async def aadd_text(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return await asyncio.to_thread(self.add_text, *args, **kwargs)
+
+    async def aadd_html(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return await asyncio.to_thread(self.add_html, *args, **kwargs)
+
+    async def aadd_file(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return await asyncio.to_thread(self.add_file, *args, **kwargs)
+
+    async def async_dir(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return await asyncio.to_thread(self.sync_dir, *args, **kwargs)
+
+    async def aremove(self, *args: Any, **kwargs: Any) -> bool:
+        return await asyncio.to_thread(self.remove, *args, **kwargs)
+
+    async def astats(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return await asyncio.to_thread(self.stats, *args, **kwargs)
+
+
+class AsyncKeyRAG:
+    """Thin async facade over :class:`KeyRAG` for asyncio harnesses."""
+
+    def __init__(
+        self,
+        path: str | Path = ":memory:",
+        *,
+        config: QueryConfig | None = None,
+        read_only: bool = False,
+    ) -> None:
+        self._rag = KeyRAG(path, config=config, read_only=read_only)
+
+    @property
+    def rag(self) -> KeyRAG:
+        return self._rag
+
+    def close(self) -> None:
+        self._rag.close()
+
+    async def __aenter__(self) -> "AsyncKeyRAG":
+        return self
+
+    async def __aexit__(self, *exc: Any) -> None:
+        self.close()
+
+    async def search(self, *args: Any, **kwargs: Any) -> QueryResult:
+        return await self._rag.asearch(*args, **kwargs)
+
+    async def retrieve(self, *args: Any, **kwargs: Any) -> RetrievalPayload:
+        return await self._rag.aretrieve(*args, **kwargs)
+
+    async def answer(self, *args: Any, **kwargs: Any) -> AnswerResult:
+        return await self._rag.aanswer(*args, **kwargs)
+
+    async def add_text(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return await self._rag.aadd_text(*args, **kwargs)
+
+    async def add_html(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return await self._rag.aadd_html(*args, **kwargs)
+
+    async def add_file(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return await self._rag.aadd_file(*args, **kwargs)
+
+    async def sync_dir(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return await self._rag.async_dir(*args, **kwargs)
+
+    async def remove(self, *args: Any, **kwargs: Any) -> bool:
+        return await self._rag.aremove(*args, **kwargs)
+
+    async def stats(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return await self._rag.astats(*args, **kwargs)

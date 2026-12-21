@@ -23,6 +23,7 @@ _COMMANDS = {
     "session": ("keyrag.session", "Measure retrieval CPU for a reading session"),
     "compare": ("keyrag.compare", "Compare against FTS5, grep, and dense/hybrid baselines"),
     "sync": ("keyrag.sync", "Synchronize a directory into the database"),
+    "mcp": ("keyrag.mcp", "Serve retrieval over MCP (stdio JSON-RPC)"),
 }
 
 

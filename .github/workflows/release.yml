@@ -26,6 +26,25 @@ jobs:
           name: sdist
           path: dist/*.tar.gz
 
+  build-pure-wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build pure-Python wheel (fallback for macOS/Windows)
+        env:
+          KEYRAG_NO_NATIVE: "1"
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build --wheel --outdir dist
+          twine check dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pure-wheel
+          path: dist/*.whl
+
   build-wheels:
     name: Wheels (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -45,7 +64,7 @@ jobs:
           path: wheelhouse/*.whl
 
   publish:
-    needs: [build-sdist, build-wheels]
+    needs: [build-sdist, build-pure-wheel, build-wheels]
     runs-on: ubuntu-latest
     environment:
       name: pypi

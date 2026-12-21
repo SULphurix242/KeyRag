@@ -135,6 +135,32 @@ prompt = f"{payload.context}\n\nQuestion: how does the scheduler handle bursts?"
   syncs a directory by source hash/mtime, skipping unchanged files and
   deleting documents whose files disappeared. `add_file(..., ocr_provider="auto")`
   OCRs PDF pages that have no usable text layer when an OCR backend is present.
+- `KeyRAG(path, read_only=True)` serves queries without write access;
+  `AsyncKeyRAG` and the `a*` methods (`aretrieve`, `aanswer`, `aadd_file`, …)
+  wrap the synchronous API with `asyncio.to_thread`. File-backed instances
+  keep one SQLite connection per thread; `":memory:"` instances stay bound to
+  their creating thread.
+
+### MCP server
+
+`keyrag mcp --db docs.db` serves retrieval to any MCP client over stdio
+(no MCP SDK dependency). It is read-only by default: only `retrieve` and
+`stats` are exposed. Pass `--allow-ingest` to add `ingest_text`, `ingest_file`,
+`sync_dir`, and `remove`, optionally with `--root docs/` to confine file
+paths. Tool payloads carry `"schema_version": "keyrag.mcp/1"`.
+
+Example client configuration:
+
+```json
+{
+  "mcpServers": {
+    "keyrag": {
+      "command": "keyrag",
+      "args": ["mcp", "--db", "/path/to/docs.db"]
+    }
+  }
+}
+```
 
 ## Architecture (v1.1)
 
@@ -471,6 +497,7 @@ keyrag/
   compare.py       FTS5/grep/dense/hybrid baseline comparison + CIs
   bench_corpus.py  pinned public benchmark corpus builder
   sync.py          incremental directory sync CLI (`keyrag sync`)
+  mcp.py           dependency-free MCP stdio server (`keyrag mcp`)
   onnx_embedder.py optional BGE/E5 ONNX dense baselines
 tests/
 ```

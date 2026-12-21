@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-21
+
+- M4 harness integration: dependency-free MCP server (`keyrag mcp --db docs.db`,
+  also `keyrag-mcp`) over stdio JSON-RPC with versioned tool schemas
+  (`keyrag.mcp/1`), read-only `retrieve`/`stats` by default, and opt-in
+  `ingest_text`/`ingest_file`/`sync_dir`/`remove` with `--allow-ingest`
+  (optional `--root` path confinement and `--semantic-model-dir`).
+- `KeyRAG` API stabilization: read-only mode, per-thread SQLite connections
+  for file databases (in-memory stays thread-bound), `reconfigure()`,
+  `context_tokens`/`token_budget`/`schema_version` in retrieval payloads, and
+  `asyncio.to_thread` wrappers plus an `AsyncKeyRAG` facade.
+- CI: benchmark regression gate (`keyrag compare --baseline ...`), seeded
+  fuzz/property tests for queries/ingest/sync, packaging smoke tests, and a
+  Linux/macOS/Windows × Python 3.11–3.14 matrix. Release workflow also builds
+  the pure-Python wheel fallback for macOS/Windows.
 - M3 ingestion robustness: schema v4 stores source mtime/size/hash and
   extraction-quality flags on documents/nodes (v3→v4 migration). PDF pages
   without a usable text layer can use an opt-in OCR provider (Tesseract
