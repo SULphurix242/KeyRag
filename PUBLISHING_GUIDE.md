@@ -85,7 +85,7 @@ the sdist (native kernels compile locally when a compiler is present, else the
 pure-Python fallback is used):
 
 ```bash
-git tag v0.1.0
+git tag v0.2.0
 git push --follow-tags
 ```
 
@@ -116,8 +116,10 @@ twine upload /tmp/opencode/keyrag-dist/*
 
 ### 4.1 CI
 
-`.github/workflows/ci.yml` runs the test suite on Python 3.11–3.14, builds the
-sdist and pure wheel, and runs `twine check` on every push/PR.
+`.github/workflows/ci.yml` runs the test suite on Python 3.11–3.14 across
+Linux, macOS, and Windows, gates the pinned benchmark against the committed
+report (`keyrag compare --baseline ...`), and builds + smoke-tests the sdist
+and pure wheel (`twine check` plus a fresh-venv install) on every push/PR.
 
 ### 4.2 Prebuilt native wheels
 
@@ -157,7 +159,7 @@ the portable wheel or when reproducing a pure-Python bug.
 | Metrics measured on | VMware VM (AMD Ryzen 5 5600X, 4 vCPU, 7.7 GB RAM, Python 3.14) — i5-10300H is design target only |
 | Rephrase ceiling | 0.78 real / 0.25 synthetic; dense-vector fusion stays off after measured trials |
 | Windows native build | Untested; pure-Python fallback covers it, and cibuildwheel skips Windows |
-| macOS wheels | Not published for 0.1.0; sdist install works on Intel/Apple Silicon and compiles native kernels when Xcode Command Line Tools are present |
+| macOS wheels | No native macOS wheel; the pure-Python wheel (built by the release workflow) covers macOS/Windows, and sdist installs compile native kernels when Xcode Command Line Tools are present |
 | C++ nanobind | Requires compiler; pure-Python fallback always available, install never fails |
 | Local native wheel | `linux_x86_64` tag is rejected by PyPI; use cibuildwheel for native releases |
 | Benchmark data | Public benchmark is reproducible from pinned URLs + SHA-256 hashes, but is a single VM run: 2-document holdout, section-level targets, and 130 queries give wide CIs. The earlier 3-PDF pilot is superseded |
@@ -192,6 +194,8 @@ keyrag bench --db bench.db --docs 20 --nodes-per-doc 50
 keyrag golden --db data/keyrag.db --queries golden/queries.json
 keyrag session --db data/keyrag.db --queries golden/queries.json --think-seconds 2
 keyrag compare --db data/keyrag.db --queries golden/queries.json
+keyrag sync --db data/keyrag.db docs/
+keyrag mcp --db data/keyrag.db          # MCP stdio server (read-only)
 python -m keyrag.bench --help   # module form still works
 
 # From GitHub (pre-release)
